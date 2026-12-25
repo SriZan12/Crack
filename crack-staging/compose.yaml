@@ -1,0 +1,91 @@
+name: crack-private
+x-runtime: &runtime
+  image: crack-private-api:stage7
+  build: ../crack-backend
+  networks: [data]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+x-settings: &settings
+  DJANGO_DEBUG: "0"
+  DJANGO_SECRET_KEY: ${STAGE_SECRET:?initialize staging}
+  DJANGO_ALLOWED_HOSTS: "127.0.0.1"
+  TRUST_TLS_PROXY: "1"
+  REDIS_URL: "redis://:${STAGE_REDIS:?initialize staging}@redis:6379/0"
+  CHANNEL_PREFIX: "private_stage7"
+services:
+  db:
+    image: postgres:16-alpine
+    networks: [data]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: crack
+      POSTGRES_USER: crack_owner
+      POSTGRES_PASSWORD: ${STAGE_ADMIN:?initialize staging}
+      CRACK_APP_PASSWORD: ${STAGE_APP:?initialize staging}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db-init.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "crack_owner", "-d", "crack"]
+      interval: 4s
+      timeout: 4s
+      retries: 15
+  redis:
+    image: redis:7.4-alpine
+    networks: [data]
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${STAGE_REDIS:?initialize staging}
+    command: ["sh","-ec","exec redis-server --save '' --appendonly no --requirepass \"$$REDISCLI_AUTH\""]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  migrate:
+    <<: *runtime
+    environment:
+      <<: *settings
+      DATABASE_URL: "postgresql://crack_owner:${STAGE_ADMIN}@db:5432/crack"
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["sh", "-ec", "python manage.py check --deploy && python manage.py migrate --noinput"]
+    restart: "no"
+  api:
+    <<: *runtime
+    environment:
+      <<: *settings
+      DATABASE_URL: "postgresql://crack_app:${STAGE_APP}@db:5432/crack"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [data, upstream]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/health/ready/', headers={'X-Forwarded-Proto':'https'}),timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      start_period: 12s
+      retries: 8
+  edge:
+    image: nginx:1.28.2-alpine@sha256:5b4900b042ccfa8b0a73df622c3a60f2322faeb2be800cbee5aa7b44d241649e
+    entrypoint: ["nginx","-g","daemon off;"]
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [upstream, edge]
+    ports: ["127.0.0.1:18443:8443"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./.state/tls:/etc/nginx/private:ro
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run]
+    security_opt: ["no-new-privileges:true"]
+networks:
+  edge: {}
+  upstream: {internal: true}
+  data: {internal: true}
+volumes:
+  pgdata:

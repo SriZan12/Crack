@@ -1,0 +1,155 @@
+"""Exercise only this checkout's local TLS endpoint. Leaves an ended synthetic thread."""
+
+import json
+import secrets
+import ssl
+from contextlib import ExitStack
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from websockets.sync.client import connect
+
+HOST = "127.0.0.1:18443"
+CA = Path(__file__).resolve().parent / ".state/res/raw/crack_stage_ca.pem"
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run with Python assertions enabled")
+    tls = ssl.create_default_context(cafile=CA)
+    with ExitStack() as stack:
+        client = stack.enter_context(
+            httpx.Client(
+                base_url=f"https://{HOST}", timeout=25, verify=tls, trust_env=False
+            )
+        )
+        for name in ("live", "ready"):
+            response = client.get(f"/health/{name}/")
+            assert response.json() == {name: True}
+            assert "max-age=" in response.headers["strict-transport-security"]
+        for path in ("/admin/", "/api/docs/", "/api/schema/"):
+            assert client.get(path).status_code == 404
+        assert client.get("/api/v1/me/").status_code == 401
+        assert client.post("/api/v1/cracks/", content=b"a" * 65537).status_code == 413
+        print(
+            "PASS  Verified TLS, HSTS, health, anonymous access denial, private routes, body limit"
+        )
+
+        def request(method, path, status=200, member=None, *, data=None, key=None):
+            headers = {}
+            if member:
+                headers["Authorization"] = member
+            if key:
+                headers["Idempotency-Key"] = key
+            result = client.request(
+                method, "/api/v1/" + path, headers=headers, json=data
+            )
+            assert result.status_code == status, (path, result.status_code)
+            assert "no-store" in result.headers["cache-control"]
+            return result.json() if result.content else None
+
+        def member(avatar):
+            response = request(
+                "POST",
+                "auth/register/",
+                201,
+                data={
+                    "username": "stage" + uuid4().hex[:8],
+                    "password": secrets.token_urlsafe(24),
+                    "avatar": avatar,
+                },
+            )
+            return "Bearer " + response["access"]
+
+        owner, guest, reader = map(member, ("lime", "lilac", "peach"))
+        root = request(
+            "POST",
+            "cracks/",
+            201,
+            owner,
+            data={"body": "My alarm snoozes me."},
+            key=str(uuid4()),
+        )
+        path = f"cracks/{root['id']}/"
+
+        def watch(member, cursor):
+            sock = stack.enter_context(
+                connect(
+                    f"wss://{HOST}/ws/v1/{path}?after={cursor}",
+                    additional_headers={"Authorization": member},
+                    ssl=tls,
+                    proxy=None,
+                    open_timeout=25,
+                    close_timeout=3,
+                )
+            )
+            ready = json.loads(sock.recv(timeout=25))
+            assert ready["type"] == "ready" and ready["crack_id"] == root["id"]
+            return sock
+
+        def event(sock, position, kind):
+            item = json.loads(sock.recv(timeout=25))
+            assert (item["position"], item["type"], item["crack_id"]) == (
+                position,
+                kind,
+                root["id"],
+            )
+
+        live = watch(owner, 0)
+        resumed = watch(reader, 0)
+        key = str(uuid4())
+        data = {"body": "It asked for five more minutes."}
+        direct = request("POST", path + "dishes/", 201, guest, data=data, key=key)
+        retry = request("POST", path + "dishes/", 200, guest, data=data, key=key)
+        assert direct["id"] == retry["id"]
+        for sock in (live, resumed):
+            event(sock, 1, "crack.created")
+            event(sock, 2, "dish.created")
+        resumed.close()
+        for author, text in (
+            (owner, "We are negotiating."),
+            (guest, "With a blanket clause?"),
+        ):
+            request(
+                "POST",
+                path + "dishes/",
+                201,
+                author,
+                key=str(uuid4()),
+                data={"body": text, "parent_id": direct["id"]},
+            )
+        request("POST", path + "end/", 403, guest)
+        done = request("POST", path + "end/", 200, owner)
+        assert (
+            done["total_count"] == 3 and done["direct_count"] == 1 and done["ended_at"]
+        )
+        for sock in (live, watch(reader, 2)):
+            event(sock, 3, "dish.created")
+            event(sock, 4, "dish.created")
+            event(sock, 5, "crack.ended")
+        print(
+            "PASS  Live WSS and reconnect from position 2 with two sibling replies and closure"
+        )
+        late = request(
+            "POST", path + "dishes/", 409, guest, data=data, key=str(uuid4())
+        )
+        assert late["code"] == "crack_ended"
+        assert request("GET", path, 200, reader) == done
+        assert (
+            len(
+                request("GET", f"dishes/{direct['id']}/replies/", 200, reader)[
+                    "results"
+                ]
+            )
+            == 2
+        )
+        for who in (guest, reader, owner):
+            request("POST", "auth/logout/", 204, who)
+        print(
+            "PASS  Retry identity, owner-only closure, late write rejection, readable history, logout"
+        )
+
+
+if __name__ == "__main__":
+    main()

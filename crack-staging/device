@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Works in the source tree and in the private device kit.
+set -euo pipefail
+cd "$(dirname "$0")"
+action="${1:-check}"
+case "$action" in check|install|test) ;; *) echo 'Choose check, install or test.' >&2; exit 2 ;; esac
+if [[ -f Crack-Stage.apk ]]; then
+    app=Crack-Stage.apk
+    tests=Crack-Stage-device-tests.apk
+    ca=crack_stage_ca.pem
+else
+    apks=../crack-mobile/composeApp/build/outputs/apk
+    app="$apks/staging/composeApp-staging.apk"
+    tests="$apks/androidTest/staging/composeApp-staging-androidTest.apk"
+    ca=.state/res/raw/crack_stage_ca.pem
+fi
+adb_program="${ADB:-adb}"
+if ! command -v "$adb_program" >/dev/null; then
+    adb_program="${ANDROID_HOME:-}/platform-tools/adb"
+fi
+if [[ ! -x "$adb_program" ]] && ! command -v "$adb_program" >/dev/null; then
+    echo "Android platform-tools are required." >&2; exit 1
+fi
+test -r "$ca" && test -r "$app" || { echo "Missing the staging CA or APK. Build the matching project first." >&2; exit 1; }
+curl --max-time 12 -fsS --cacert "$ca" https://127.0.0.1:18443/health/ready/
+printf '\n'
+if ! "$adb_program" get-state 2>/dev/null | grep -qx device; then
+    echo "No single authorized device selected. Connect a phone or select one using ANDROID_SERIAL." >&2
+    exit 1
+fi
+[[ "$action" == check ]] && { echo "Staging and device ready."; exit 0; }
+"$adb_program" reverse tcp:18443 tcp:18443
+"$adb_program" install -r "$app"
+if [[ "$action" == test ]]; then
+    "$adb_program" install -r "$tests"
+    result=$("$adb_program" shell am instrument -w app.crack.mobile.staging.test/androidx.test.runner.AndroidJUnitRunner)
+    printf '%s\n' "$result"
+    grep -q 'OK (1 test)' <<< "$result"
+else
+    "$adb_program" shell am start -n app.crack.mobile.staging/app.crack.MainActivity
+fi

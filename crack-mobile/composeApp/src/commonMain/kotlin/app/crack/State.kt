@@ -1,0 +1,387 @@
+package app.crack
+
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlin.random.Random
+
+enum class Screen { Starting, Welcome, Code, Home, Mine, Thread, Account, Hidden }
+enum class Filter(val label: String, val query: String) {
+    Open("Open", "open"), Ended("Ended", "ended"), All("All", "all")
+}
+
+class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
+    var screen by mutableStateOf(Screen.Starting)
+    var user by mutableStateOf<Member?>(null)
+    var recovery by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+    var message by mutableStateOf<String?>(null)
+    var retry by mutableStateOf<(() -> Unit)?>(null)
+    var homeFilter by mutableStateOf(Filter.Open)
+    var mineFilter by mutableStateOf(Filter.Open)
+    var feed by mutableStateOf<List<Crack>>(emptyList())
+    var faces by mutableStateOf<Map<Long, List<String>>>(emptyMap())
+    var hasMore by mutableStateOf(false)
+    var discussion by mutableStateOf<Discussion?>(null)
+    var draft by mutableStateOf<Draft?>(null)
+    var options by mutableStateOf<Target?>(null)
+    var confirmEnd by mutableStateOf(false)
+    var offline by mutableStateOf(false)
+    var hidden by mutableStateOf<List<Receipt>>(emptyList())
+    var hiddenBefore by mutableStateOf<Long?>(null)
+    private var before: Long? = null
+    private var recent = emptyList<Long>()
+    private var threadFrom = Screen.Home
+    private var profileFrom = Screen.Home
+    var applied by mutableStateOf(0L)
+        private set
+    var focusDish by mutableStateOf<Long?>(null)
+
+
+    fun dismiss() { message = null; retry = null }
+    private fun reset() {
+        screen = Screen.Welcome
+        user = null; recovery = null; discussion = null; draft = null
+        feed = emptyList(); faces = emptyMap(); hidden = emptyList(); options = null
+        confirmEnd = false; recent = emptyList(); hiddenBefore = null
+        before = null; hasMore = false; applied = 0L; focusDish = null
+        homeFilter = Filter.Open; mineFilter = Filter.Open
+        offline = false; dismiss()
+    }
+
+    private fun error(e: Exception, again: (() -> Unit)? = null) {
+        if (e is CancellationException) throw e
+        if (api.session.value == null && screen != Screen.Welcome) reset()
+        message = (e as? ApiError)?.message ?: "Couldn’t connect. Check your connection and try again."
+        retry = if (screen == Screen.Welcome) null else again
+    }
+
+    private fun work(again: (() -> Unit)? = null, block: suspend () -> Unit) {
+        if (busy) return
+        busy = true; dismiss()
+        scope.launch {
+            try { block() } catch (e: Exception) { error(e, again) }
+            finally { busy = false }
+        }
+    }
+
+    fun start() {
+        if (api.session.value == null) { reset(); return }
+        work(::start) { user = api.me(); loadFeed(Screen.Home, Filter.Open) }
+    }
+    fun sign(action: String, name: String, password: String, avatar: String) = work {
+        recovery = api.authenticate(action, name, password, avatar)
+        user = api.session.value!!.user
+        if (recovery != null) screen = Screen.Code
+        else loadFeed(Screen.Home, Filter.Open)
+    }
+    fun savedCode() { recovery = null; showFeed(Screen.Home, Filter.Open) }
+    fun logout() = work {
+        try { api.logout() } finally { reset() }
+    }
+
+    fun account() {
+        if (busy) return
+        dismiss(); profileFrom = screen; screen = Screen.Account
+    }
+    fun saveProfile(name: String, avatar: String) = work {
+        val changed = api.update(name, avatar)
+        user = changed
+        feed = feed.map { if (it.author.id == changed.id) it.copy(author = changed) else it }
+        screen = profileFrom
+        if (screen == Screen.Thread) {
+            val old = discussion ?: return@work
+            discussion = old.copy(
+                root = if (old.root.author.id == changed.id) old.root.copy(author = changed) else old.root,
+                lines = old.lines.mapValues { (_, d) -> if (d.author?.id == changed.id) d.copy(author = changed) else d }
+            )
+        }
+    }
+
+    fun back() {
+        if (busy) return
+        dismiss()
+        when {
+            options != null -> options = null
+            confirmEnd -> confirmEnd = false
+            draft != null -> { draft = null }
+            screen == Screen.Hidden -> screen = Screen.Account
+            screen == Screen.Account -> screen = profileFrom
+            screen == Screen.Thread -> {
+                val root = discussion?.root
+                discussion = null; offline = false; focusDish = null
+                val from = threadFrom
+                val filter = if (from == Screen.Mine) mineFilter else homeFilter
+                if (root != null && feed.any { it.id == root.id } && !(from == Screen.Mine && root.closed)) {
+                    feed = feed.map { if (it.id == root.id) root else it }
+                        .filter { filter == Filter.All || it.closed == (filter == Filter.Ended) }
+                    screen = from
+                } else showFeed(from,filter)
+            }
+            screen == Screen.Mine -> showFeed(Screen.Home, homeFilter)
+        }
+    }
+
+    fun showFeed(to: Screen, filter: Filter, more: Boolean = false) {
+        work({ showFeed(to, filter, more) }) { loadFeed(to, filter, more) }
+    }
+    private suspend fun loadFeed(to: Screen, filter: Filter, more: Boolean = false) {
+        val mine = to == Screen.Mine
+        if (mine) mineFilter = filter else homeFilter = filter
+        if (!more) {
+            before = null; feed = emptyList(); faces = emptyMap(); hasMore = false
+        }
+        screen = to
+        val sample = !mine && filter == Filter.Open && !more
+        if (sample) {
+            // Fetch a third candidate to decide whether the "more" action has a destination.
+            var candidates = api.random(recent, limit = 3)
+            if (candidates.size < 3 && recent.isNotEmpty()) {
+                candidates = candidates + api.random(candidates.map { it.id }, limit = 3 - candidates.size)
+            }
+            val result = candidates.take(2)
+            recent = (recent + result.map { it.id }).takeLast(60)
+            feed = result
+            hasMore = candidates.size > 2
+            // Only the initial two discovery cards request participant previews.
+            faces = supervisorScope {
+                result.filter { it.directCount > 0 }.map { root ->
+                    async {
+                        val avatars = try {
+                            api.children(root.id, null, limit = 3).results.mapNotNull { it.author?.avatar }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) {
+                            if (api.session.value == null) throw e
+                            emptyList()
+                        }
+                        root.id to avatars
+                    }
+                }.awaitAll().toMap()
+            }
+        } else {
+            val page = api.history(mine, filter.query, if (more) before else null)
+            before = page.before
+            hasMore = before != null
+            feed = (feed + page.results).distinctBy { it.id }
+        }
+    }
+
+    fun open(root: Crack, write: Boolean = false) {
+        if (busy) return
+        threadFrom = if (screen == Screen.Mine) Screen.Mine else Screen.Home
+        work({ open(root, write) }) { enter(root.id, write) }
+    }
+    private suspend fun enter(id: Long, write: Boolean) {
+        val root = api.crack(id)
+        val initial = api.children(id, null)
+        discussion = Discussion(root).page(null, initial)
+        applied = root.revision
+        focusDish = null
+        screen = Screen.Thread
+        offline = false
+        if (write && !root.closed && root.author.id != user?.id) draft = Draft(root = id)
+    }
+
+    fun expand(parent: Long) {
+        if (busy) return
+        val d = discussion ?: return
+        if (parent in d.expanded) discussion = d.copy(expanded = d.expanded - parent)
+        else if (parent in d.pages) discussion = d.copy(expanded = d.expanded + parent)
+        else loadPage(parent, null)
+    }
+    fun loadPage(parent: Long?, cursor: Long?) {
+        val id = discussion?.root?.id ?: return
+        work({ loadPage(parent, cursor) }) {
+            val rows = api.children(id, parent, cursor)
+            val d = discussion ?: return@work
+            discussion = d.page(parent, rows).copy(
+                expanded = if (parent == null) d.expanded else d.expanded + parent
+            )
+        }
+    }
+
+    fun write(root: Long? = null, parent: Long? = null) {
+        if (busy) return
+        if (root != null) {
+            val d = discussion ?: return
+            if (d.root.closed || d.root.id != root) return
+            if (parent == null && user?.id == d.root.author.id) return
+            if (parent != null && d.lines[parent]?.hidden != false) return
+        }
+        dismiss()
+        draft = Draft(root, parent)
+    }
+    fun send() {
+        val pending = draft?.takeIf { it.valid } ?: return
+        work {
+            try {
+                if (pending.root == null) {
+                    val root = api.publish(pending)
+                    // The same key can return an older Crack that already has Dishes.
+                    // Keep the draft and retry key until its initial page has loaded.
+                    val initial = if (root.directCount > 0) api.children(root.id, null) else Page<Dish>(emptyList())
+                    threadFrom = if (screen == Screen.Mine) Screen.Mine else Screen.Home
+                    if (threadFrom == Screen.Mine) mineFilter = if (root.closed) Filter.Ended else Filter.Open
+                    discussion = Discussion(root).page(null, initial)
+                    applied = root.revision; offline = false; screen = Screen.Thread
+                } else {
+                    val line = api.answer(pending)
+                    val d = discussion ?: return@work
+                    focusDish = line.id
+                    discussion = d.merge(line).copy(
+                        expanded = if (line.parentId == null) d.expanded else d.expanded + line.parentId
+                    )
+                    draft = null
+                    val root = api.crack(pending.root)
+                    val parent = pending.parent?.let { api.dish(it) }
+                    val siblings = if (parent != null && parent.id !in d.pages)
+                        api.children(root.id, parent.id) else null
+                    val latest = discussion ?: return@work
+                    var updated = latest.copy(root = newer(latest.root, root))
+                    if (parent != null) updated = updated.merge(parent)
+                    if (siblings != null) updated = updated.page(parent?.id, siblings)
+                    discussion = updated
+                }
+                draft = null
+            } catch (e: ApiError) {
+                if (e.code != "crack_ended") throw e
+                draft = pending.copy(closed = true)
+                val done = api.crack(pending.root!!)
+                markClosed(done)
+            }
+        }
+    }
+
+    private fun newer(a: Crack, b: Crack) = if (a.revision > b.revision) a else b
+
+    private fun markClosed(root: Crack) {
+        discussion = discussion?.copy(root = root)
+        confirmEnd = false
+        if (draft?.root == root.id) draft = draft?.copy(closed = true)
+        if (threadFrom == Screen.Mine) mineFilter = Filter.Ended
+    }
+
+    fun end() {
+        val root = discussion?.root ?: return
+        if (root.closed || root.author.id != user?.id || !confirmEnd) return
+        work { markClosed(api.end(root.id)) }
+    }
+
+    fun moderate(target: Target, reason: String?) = work {
+        if (reason != null) api.flag(target, reason)
+        api.flag(target)
+        options = null
+        if (target.crack != null) {
+            feed = feed.filterNot { it.id == target.crack }
+            faces = faces - target.crack
+            if (screen == Screen.Thread) { discussion = null; screen = threadFrom }
+        } else {
+            val d = discussion ?: return@work
+            val line = d.lines[target.dish] ?: return@work
+            discussion = d.merge(line.copy(author = null, body = null, hidden = true))
+            faces = faces - d.root.id
+        }
+        message = if (reason == null) "Hidden. Restore it from your account." else "Reported and hidden."
+    }
+    fun showHidden(more: Boolean = false) {
+        work({ showHidden(more) }) {
+            val page = api.hidden(if (more) hiddenBefore else null)
+            hidden = if (more) hidden + page.results else page.results
+            hiddenBefore = page.before; screen = Screen.Hidden
+        }
+    }
+    fun restore(receipt: Receipt) = work {
+        api.restore(receipt.id)
+        hidden = hidden.filterNot { it.id == receipt.id }
+        val d = discussion
+        receipt.dishId?.takeIf { d != null && it in d.lines }?.let { id ->
+            val line = api.dish(id)
+            discussion = discussion?.merge(line)
+        }
+    }
+
+    private fun unavailable(id: Long) {
+        if (discussion?.root?.id != id) return
+        discussion = null; screen = threadFrom; offline = false
+        feed = feed.filterNot { it.id == id }; faces = faces - id
+        options = null; confirmEnd = false; focusDish = null
+        if (draft?.root == id) draft = draft?.copy(closed = true)
+        retry = null
+        message = "This Crack is no longer available."
+    }
+
+    /** One subscription per visible, open thread. Called from a keyed LaunchedEffect. */
+    suspend fun monitor(id: Long) {
+        var wait = 1L
+        while (currentCoroutineContext().isActive && discussion?.root?.id == id &&
+            screen == Screen.Thread) {
+            val root = discussion?.root ?: return
+            if (root.closed && applied >= root.revision) { offline = false; return }
+            try {
+                api.watch(id, applied).collect { events ->
+                    if (events.isNotEmpty()) accept(id,events)
+                    offline = false; wait = 1
+                }
+                return
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (api.session.value == null) { reset(); return }
+                if (e is ApiError && e.status == 404) return unavailable(id)
+                offline = true
+                val seconds = maxOf(wait, (e as? ApiError)?.waitSeconds ?: 0L)
+                delay(seconds * 1000 + Random.nextLong(300))
+                wait = (wait * 2).coerceAtMost(30)
+                // REST remains usable while live delivery is unavailable.
+                try {
+                    val batch = api.events(id,applied)
+                    if (batch.results.isNotEmpty()) accept(id,batch.results)
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (failure: Exception) {
+                    if (api.session.value == null) { reset(); return }
+                    if (failure is ApiError && failure.status == 404) return unavailable(id)
+                }
+            }
+        }
+    }
+
+    private suspend fun accept(id: Long, events: List<Event>) {
+        if (discussion?.root?.id != id) return
+        val fresh = events.filter { it.position > applied }
+        if (fresh.isEmpty()) return
+        check(fresh.withIndex().all { it.value.position == applied + it.index + 1 })
+        applyEvents(id,fresh)
+        applied = fresh.last().position
+    }
+
+    private suspend fun applyEvents(id: Long, events: List<Event>) {
+        val snapshot = discussion ?: return
+        val root = api.crack(id)
+        val changed = events.filter { it.dishId != null }.groupBy { it.parentId }
+        val rows = mutableListOf<Dish>()
+        for ((parent, group) in changed) {
+            if (parent != null && parent in snapshot.lines) rows.add(api.dish(parent))
+            if (parent in snapshot.pages) {
+                val missing = group.mapNotNull { it.dishId }.filterNot { it in snapshot.lines }
+                if (missing.size <= 4) {
+                    for (dishId in missing) rows.add(api.dish(dishId))
+                } else {
+                    // Catch up to the oldest missed sibling without a request for every Dish.
+                    // Leave the reader's existing "more" cursor intact.
+                    val oldest = missing.min()
+                    var before: Long? = null
+                    do {
+                        val page = api.children(id, parent, before, limit = 50)
+                        rows.addAll(page.results)
+                        before = page.before
+                    } while (before != null && before > oldest)
+                }
+            }
+        }
+        val current = discussion?.takeIf { it.root.id == id } ?: return
+        var updated = current.copy(root = newer(current.root, root))
+        for (line in rows) {
+            if (current.lines[line.id]?.hidden != true) updated = updated.merge(line)
+        }
+        discussion = updated
+        if (root.closed) markClosed(root)
+    }
+}

@@ -1,0 +1,6 @@
+.state/
+.state-*/
+__pycache__/
+*.log
+
+.ruff_cache/

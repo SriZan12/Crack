@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Rehearse a logical backup within the isolated database container. No dump is kept.
+set -euo pipefail
+cd "$(dirname "$0")"
+target="crack_rehearsal_$(python3 -c 'import uuid;print(uuid.uuid4().hex[:16])')"
+db() { ./stage compose exec -T db "$@"; }
+query() { db psql -U crack_owner -d "$1" -v ON_ERROR_STOP=1 -Atqc "$2"; }
+summary="SELECT
+    (SELECT count(*) FROM accounts_user),
+    (SELECT count(*) FROM conversations_crack),
+    (SELECT count(*) FROM conversations_dish),
+    (SELECT count(*) FROM conversations_crack WHERE ended_at IS NOT NULL),
+    (SELECT count(*) FROM safety_hide),
+    (SELECT count(*) FROM safety_report),
+    (SELECT count(*) FROM django_migrations),
+    (SELECT last_value FROM conversations_dish_id_seq),
+    (SELECT last_value FROM conversations_crack_id_seq)"
+before=$(query crack "$summary")
+db createdb -U crack_owner -T template0 "$target"
+trap 'db dropdb -U crack_owner "$target"' EXIT
+db pg_dump -U crack_owner --format=custom crack | db pg_restore -U crack_owner --exit-on-error --single-transaction --dbname="$target"
+after=$(query "$target" "$summary")
+[[ "$before" == "$after" ]] || { echo 'Counts changed. Run during a quiet period.' >&2; exit 1; }
+invalid=$(query "$target" "SELECT count(*) FROM conversations_crack c
+    WHERE c.total_count <> (SELECT count(*) FROM conversations_dish d WHERE d.crack_id=c.id)
+    OR c.direct_count <> (SELECT count(*) FROM conversations_dish d WHERE d.crack_id=c.id AND d.parent_id IS NULL)
+    OR c.total_count+1 <> COALESCE((SELECT max(position) FROM conversations_dish d WHERE d.crack_id=c.id),1)")
+[[ "$invalid" == "0" ]]
+[[ "$(query "$target" "SELECT count(*) FROM pg_trigger WHERE tgname IN ('guard_crack','guard_dish','count_dish') AND tgenabled='O'")" == "3" ]]
+[[ "$(query "$target" "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT has_schema_privilege('crack_app','public','CREATE') AND has_table_privilege('crack_app','conversations_dish','INSERT') FROM pg_roles WHERE rolname='crack_app'")" == t ]]
+echo 'PASS  Restored logical backup into a separate database and compared row counts and sequences'
+echo 'PASS  Restored thread counters, last positions, triggers and runtime role restrictions'

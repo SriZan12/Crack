@@ -1,0 +1,11 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+*.log
+.pytest_cache/
+.ruff_cache/
+staticfiles/
+.coverage
+.git
+*.zip

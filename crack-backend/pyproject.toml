@@ -1,0 +1,27 @@
+[project]
+name = "crack-backend"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+ "Django>=5.2.12,<5.3",
+ "djangorestframework>=3.16,<3.18",
+ "psycopg[binary]>=3.2,<4",
+ "channels[daphne]>=4.2,<5",
+ "channels-redis>=4.2,<5",
+ "drf-spectacular[sidecar]>=0.28,<0.31",
+ "whitenoise>=6.9,<7",
+ "dj-database-url>=2.3,<4",
+]
+[dependency-groups]
+dev = ["pytest>=8.3,<10", "pytest-django>=4.10,<5", "pytest-asyncio>=0.25,<2", "ruff>=0.11,<1", "httpx>=0.28,<1", "websockets>=14,<17"]
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+[tool.ruff]
+line-length = 100
+extend-exclude = ["**/migrations"]
+[tool.ruff.lint]
+select = ["E4","E7","E9","F","I","B"]
