@@ -9,6 +9,9 @@ enum class Filter(val label: String, val query: String) {
     Open("Open", "open"), Ended("Ended", "ended"), All("All", "all")
 }
 
+private fun Dish.canPreview(root: Long) =
+    crackId == root && parentId == null && !hidden && author != null && !body.isNullOrBlank()
+
 class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     var screen by mutableStateOf(Screen.Starting)
     var user by mutableStateOf<Member?>(null)
@@ -19,7 +22,11 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     var homeFilter by mutableStateOf(Filter.Open)
     var mineFilter by mutableStateOf(Filter.Open)
     var feed by mutableStateOf<List<Crack>>(emptyList())
-    var faces by mutableStateOf<Map<Long, List<String>>>(emptyMap())
+    var previews by mutableStateOf<Map<Long, Dish>>(emptyMap())
+    var feedVersion by mutableStateOf(0)
+        private set
+    var activityDish by mutableStateOf<Long?>(null)
+    var confirmDiscard by mutableStateOf(false)
     var hasMore by mutableStateOf(false)
     var discussion by mutableStateOf<Discussion?>(null)
     var draft by mutableStateOf<Draft?>(null)
@@ -41,8 +48,8 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     private fun reset() {
         screen = Screen.Welcome
         user = null; recovery = null; discussion = null; draft = null
-        feed = emptyList(); faces = emptyMap(); hidden = emptyList(); options = null
-        confirmEnd = false; recent = emptyList(); hiddenBefore = null
+        feed = emptyList(); previews = emptyMap(); hidden = emptyList(); options = null
+        confirmEnd = false; confirmDiscard = false; activityDish = null; recent = emptyList(); hiddenBefore = null
         before = null; hasMore = false; applied = 0L; focusDish = null
         homeFilter = Filter.Open; mineFilter = Filter.Open
         offline = false; dismiss()
@@ -87,6 +94,7 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
         val changed = api.update(name, avatar)
         user = changed
         feed = feed.map { if (it.author.id == changed.id) it.copy(author = changed) else it }
+        previews = previews.mapValues { (_, d) -> if (d.author?.id == changed.id) d.copy(author = changed) else d }
         screen = profileFrom
         if (screen == Screen.Thread) {
             val old = discussion ?: return@work
@@ -97,21 +105,41 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
         }
     }
 
+    fun discard() {
+        if (!busy && confirmDiscard) {
+            confirmDiscard = false
+            draft = null
+            dismiss()
+        }
+    }
+
     fun back() {
         if (busy) return
         dismiss()
         when {
             options != null -> options = null
             confirmEnd -> confirmEnd = false
-            draft != null -> { draft = null }
+            confirmDiscard -> confirmDiscard = false
+            draft != null -> {
+                if (draft!!.text.isNotBlank() && !draft!!.closed) confirmDiscard = true
+                else draft = null
+            }
             screen == Screen.Hidden -> screen = Screen.Account
             screen == Screen.Account -> screen = profileFrom
             screen == Screen.Thread -> {
-                val root = discussion?.root
+                val discussionBeforeExit = discussion
+                val root = discussionBeforeExit?.root
                 discussion = null; offline = false; focusDish = null
+                activityDish = null
                 val from = threadFrom
                 val filter = if (from == Screen.Mine) mineFilter else homeFilter
-                if (root != null && feed.any { it.id == root.id } && !(from == Screen.Mine && root.closed)) {
+                val previous = feed.firstOrNull { it.id == root?.id }
+                val movedToEnded = from == Screen.Mine && root?.closed == true && previous?.closed == false
+                if (root != null && previous != null && !movedToEnded) {
+                    val latest = discussionBeforeExit.lines.values.asSequence().filter {
+                        it.canPreview(root.id)
+                    }.maxByOrNull { it.id }
+                    previews = if (latest == null) previews - root.id else previews + (root.id to latest)
                     feed = feed.map { if (it.id == root.id) root else it }
                         .filter { filter == Filter.All || it.closed == (filter == Filter.Ended) }
                     screen = from
@@ -126,59 +154,87 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     }
     private suspend fun loadFeed(to: Screen, filter: Filter, more: Boolean = false) {
         val mine = to == Screen.Mine
-        if (mine) mineFilter = filter else homeFilter = filter
-        if (!more) {
-            before = null; feed = emptyList(); faces = emptyMap(); hasMore = false
+        // Enter the feed immediately after sign-in or leaving a newly published thread.
+        if (screen != Screen.Home && screen != Screen.Mine) {
+            screen = to
+            feed = emptyList()
+            previews = emptyMap()
+            hasMore = false
+            before = null
         }
-        screen = to
+        // Commit a batch together. A slow or failed shuffle keeps the current jokes readable.
         val sample = !mine && filter == Filter.Open && !more
+        val result: List<Crack>
+        val next: Long?
+        val another: Boolean
+        val snippets: Map<Long, Dish>
         if (sample) {
-            // Fetch a third candidate to decide whether the "more" action has a destination.
             var candidates = api.random(recent, limit = 3)
             if (candidates.size < 3 && recent.isNotEmpty()) {
                 candidates = candidates + api.random(candidates.map { it.id }, limit = 3 - candidates.size)
             }
-            val result = candidates.take(2)
-            recent = (recent + result.map { it.id }).takeLast(60)
-            feed = result
-            hasMore = candidates.size > 2
-            // Only the initial two discovery cards request participant previews.
-            faces = supervisorScope {
+            result = candidates.take(2)
+            another = candidates.size > 2
+            next = null
+            // Reuse the two existing preview requests. Redacted content is never a teaser.
+            snippets = supervisorScope {
                 result.filter { it.directCount > 0 }.map { root ->
                     async {
-                        val avatars = try {
-                            api.children(root.id, null, limit = 3).results.mapNotNull { it.author?.avatar }
+                        try {
+                            api.children(root.id, null, limit = 3).results.firstOrNull {
+                                it.canPreview(root.id)
+                            }?.let { root.id to it }
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) {
                             if (api.session.value == null) throw e
-                            emptyList()
+                            null
                         }
-                        root.id to avatars
                     }
-                }.awaitAll().toMap()
+                }.awaitAll().filterNotNull().toMap()
             }
+            recent = (recent + result.map { it.id }).takeLast(60)
         } else {
             val page = api.history(mine, filter.query, if (more) before else null)
-            before = page.before
-            hasMore = before != null
-            feed = (feed + page.results).distinctBy { it.id }
+            next = page.before
+            another = next != null
+            result = if (more) (feed + page.results).distinctBy { it.id } else page.results
+            snippets = if (more) previews else emptyMap()
         }
+        if (mine) mineFilter = filter else homeFilter = filter
+        before = next
+        feed = result
+        previews = snippets
+        hasMore = another
+        if (!more) feedVersion++
+        screen = to
     }
 
-    fun open(root: Crack, write: Boolean = false) {
+    fun open(root: Crack, write: Boolean = false, replyTo: Long? = null) {
         if (busy) return
         threadFrom = if (screen == Screen.Mine) Screen.Mine else Screen.Home
-        work({ open(root, write) }) { enter(root.id, write) }
+        work({ open(root, write, replyTo) }) { enter(root.id, write, replyTo) }
     }
-    private suspend fun enter(id: Long, write: Boolean) {
+    private suspend fun enter(id: Long, write: Boolean, replyTo: Long?) {
         val root = api.crack(id)
         val initial = api.children(id, null)
         discussion = Discussion(root).page(null, initial)
         applied = root.revision
         focusDish = null
+        activityDish = null
         screen = Screen.Thread
         offline = false
-        if (write && !root.closed && root.author.id != user?.id) draft = Draft(root = id)
+        if (root.closed) return
+        if (replyTo != null) {
+            // A teaser can go stale. Never silently retarget a comeback to the root.
+            val target = initial.results.firstOrNull { it.id == replyTo && it.canPreview(id) }
+            if (target == null) {
+                previews = previews - id
+                message = "That Dish is no longer in view. Choose a reply in the thread."
+            } else {
+                draft = Draft(id, target.id)
+                focusDish = target.id
+            }
+        } else if (write && root.author.id != user?.id) draft = Draft(root = id)
     }
 
     fun expand(parent: Long) {
@@ -200,7 +256,7 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     }
 
     fun write(root: Long? = null, parent: Long? = null) {
-        if (busy) return
+        if (busy || draft != null) return
         if (root != null) {
             val d = discussion ?: return
             if (d.root.closed || d.root.id != root) return
@@ -226,6 +282,7 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
                 } else {
                     val line = api.answer(pending)
                     val d = discussion ?: return@work
+                    activityDish = null
                     focusDish = line.id
                     discussion = d.merge(line).copy(
                         expanded = if (line.parentId == null) d.expanded else d.expanded + line.parentId
@@ -256,6 +313,8 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     private fun markClosed(root: Crack) {
         discussion = discussion?.copy(root = root)
         confirmEnd = false
+        activityDish = null
+        confirmDiscard = false
         if (draft?.root == root.id) draft = draft?.copy(closed = true)
         if (threadFrom == Screen.Mine) mineFilter = Filter.Ended
     }
@@ -272,13 +331,13 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
         options = null
         if (target.crack != null) {
             feed = feed.filterNot { it.id == target.crack }
-            faces = faces - target.crack
+            previews = previews - target.crack
             if (screen == Screen.Thread) { discussion = null; screen = threadFrom }
         } else {
             val d = discussion ?: return@work
             val line = d.lines[target.dish] ?: return@work
             discussion = d.merge(line.copy(author = null, body = null, hidden = true))
-            faces = faces - d.root.id
+            previews = previews - d.root.id
         }
         message = if (reason == null) "Hidden. Restore it from your account." else "Reported and hidden."
     }
@@ -302,8 +361,8 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     private fun unavailable(id: Long) {
         if (discussion?.root?.id != id) return
         discussion = null; screen = threadFrom; offline = false
-        feed = feed.filterNot { it.id == id }; faces = faces - id
-        options = null; confirmEnd = false; focusDish = null
+        feed = feed.filterNot { it.id == id }; previews = previews - id
+        options = null; confirmEnd = false; confirmDiscard = false; focusDish = null; activityDish = null
         if (draft?.root == id) draft = draft?.copy(closed = true)
         retry = null
         message = "This Crack is no longer available."
@@ -382,6 +441,13 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
             if (current.lines[line.id]?.hidden != true) updated = updated.merge(line)
         }
         discussion = updated
+        // Only offer a jump for incoming posts that are actually in a loaded branch.
+        val arrival = events.asReversed().firstNotNullOfOrNull { event ->
+            event.dishId?.let { updated.lines[it] }?.takeIf {
+                !it.hidden && it.author != null && it.author.id != user?.id && it.id !in current.lines
+            }
+        }
+        if (arrival != null) activityDish = arrival.id
         if (root.closed) markClosed(root)
     }
 }

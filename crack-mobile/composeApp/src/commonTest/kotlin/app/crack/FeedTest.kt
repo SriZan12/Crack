@@ -80,4 +80,102 @@ class FeedTest {
             assertNull(state.draft)
         } finally { api.close() }
     }
+
+    @Test fun previewSkipsHiddenLinesAndSurvivesFailedShuffle() = runTest {
+        val line = Dish(8, 1, null, user, "Visible comeback", false, 2, 0)
+        val hidden = line.copy(id = 9, hidden = true, author = null, body = null)
+        var fail = false
+        var requests = 0
+        val api = client(MockEngine { request ->
+            requests++
+            when {
+                fail -> respond("{}", HttpStatusCode.ServiceUnavailable)
+                request.url.encodedPath.endsWith("/discover/") -> respond(Json.encodeToString(
+                    Page(listOf(root.copy(directCount = 2, totalCount = 2)))))
+                else -> respond(Json.encodeToString(Page(listOf(hidden, line))))
+            }
+        })
+        try {
+            val state = CrackState(api, this)
+            state.user = user
+            state.showFeed(Screen.Home, Filter.Open)
+            while (state.busy) yield()
+            assertEquals(2, requests)
+            assertEquals(line, state.previews[root.id])
+            val before = state.feed
+            val version = state.feedVersion
+            fail = true
+            state.showFeed(Screen.Home, Filter.Open)
+            while (state.busy) yield()
+            assertNotNull(state.message)
+            assertSame(before, state.feed)
+            assertEquals(version, state.feedVersion)
+            assertEquals(line, state.previews[root.id])
+        } finally { api.close() }
+    }
+
+    @Test fun teaserReplyRechecksTargetBeforeOpeningTheKeyboard() = runTest {
+        val line = Dish(8, 1, null, Member(9, "tina", "heart"), "Nice try.", false, 2, 0)
+        var latest = root.copy(directCount = 1, totalCount = 1)
+        var page = listOf(line)
+        val api = client(MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/dishes/")) respond(Json.encodeToString(Page(page)))
+            else respond(Json.encodeToString(latest))
+        })
+        try {
+            val state = CrackState(api, this)
+            state.user = user
+            state.feed = listOf(latest)
+            suspend fun openPreview() {
+                state.screen = Screen.Home
+                state.previews = mapOf(root.id to line)
+                state.open(root, replyTo = line.id)
+                while (state.busy) yield()
+                assertEquals(Screen.Thread, state.screen)
+            }
+            openPreview()
+            assertEquals(line.id, state.draft?.parent)
+            assertEquals(line.id, state.focusDish)
+            state.back()
+            state.back()
+            page = listOf(line.copy(hidden = true, author = null, body = null))
+            openPreview()
+            assertNull(state.draft)
+            assertNull(state.previews[root.id])
+            assertNotNull(state.message)
+            state.back()
+            page = listOf(line)
+            latest = latest.copy(endedAt = "2026-01-01T12:00:00Z")
+            openPreview()
+            assertTrue(state.discussion!!.root.closed)
+            assertNull(state.draft)
+        } finally { api.close() }
+    }
+
+    @Test fun cancelProtectsTextAndKeepsRetryKeyUntilDiscard() = runTest {
+        val api = client(MockEngine { error("No request expected") })
+        try {
+            val state = CrackState(api, this)
+            state.user = user
+            state.screen = Screen.Thread
+            val line = Dish(8, 1, null, user, "Line", false, 2, 0)
+            state.discussion = Discussion(root).page(null, Page(listOf(line)))
+            state.write(root.id)
+            assertNull(state.draft) // the creator cannot Dish directly
+            state.write(root.id, line.id)
+            val draft = state.draft!!.edit("One more thing")
+            state.draft = draft
+            state.write(root.id, line.id)
+            state.back()
+            assertTrue(state.confirmDiscard)
+            state.back()
+            assertFalse(state.confirmDiscard)
+            assertSame(draft, state.draft)
+            state.back()
+            state.discard()
+            assertNull(state.draft)
+            assertFalse(state.confirmDiscard)
+            assertEquals(Screen.Thread, state.screen)
+        } finally { api.close() }
+    }
 }
