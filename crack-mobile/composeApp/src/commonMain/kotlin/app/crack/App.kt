@@ -34,11 +34,14 @@ fun ClientRoot(origin: String, store: CredentialStore, foreground: Boolean = tru
 fun CrackApp(s: CrackState, dark: Boolean = isSystemInDarkTheme()) {
     CrackTheme(dark) {
         val draft = s.draft
-        val modal = s.options != null || s.confirmEnd
+        val modal = s.options != null || s.confirmEnd || s.confirmDiscard
+        // Survive a round-trip through a conversation, account or composer.
+        val feedScroll = key(s.user?.id, s.feedVersion) { rememberLazyListState() }
+        val threadScroll = key(s.discussion?.root?.id) { rememberLazyListState() }
         Column(Modifier.fillMaxSize()) {
             if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
             if (!modal && s.message != null) Notice(s)
-            if (draft != null) Writer(s,draft)
+            if (draft != null && (draft.root == null || draft.closed)) Writer(s,draft)
             else key(s.screen) {
                 when(s.screen) {
                     Screen.Starting -> Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
@@ -46,8 +49,8 @@ fun CrackApp(s: CrackState, dark: Boolean = isSystemInDarkTheme()) {
                     }
                     Screen.Welcome -> Welcome(s)
                     Screen.Code -> RecoveryCode(s)
-                    Screen.Home, Screen.Mine -> Feed(s)
-                    Screen.Thread -> Conversation(s)
+                    Screen.Home, Screen.Mine -> Feed(s,feedScroll)
+                    Screen.Thread -> Conversation(s,threadScroll)
                     Screen.Account -> Account(s)
                     Screen.Hidden -> Hidden(s)
                 }
@@ -86,13 +89,19 @@ private fun Welcome(s: CrackState) {
             }
             Gap(4)
             Label(if (recover) "Use your saved code to choose a new password."
-                else "Crack a joke or dish one back.",16,paint.muted,500)
+                else "Start a joke or dish back on someone else’s.",16,paint.muted,500)
             Gap(20)
             Input(if (recover) "Recovery code" else "Username",name,
                 if (recover) "Your one-time code" else "@ yourname",recover) { name = it }
             Gap(14)
-            Input(if (recover) "New password" else "Password",password,
-                if (join || recover) "At least 10 characters" else "Your password",true) { password = it }
+            key(mode) {
+                Input(if (recover) "New password" else "Password",password,
+                    if (join || recover) "At least 10 characters" else "Your password",true) { password = it }
+            }
+            if ((join || recover) && password.isNotEmpty() && password.length < 10) {
+                Gap(5)
+                Label("Use at least 10 characters", 14, paint.muted, 500)
+            }
             if (join) { Gap(17); FacePicker(avatar) { avatar = it } }
             Gap(22)
             Primary(if (join) "Explore cracks" else if (recover) "Reset password" else "Sign in",
@@ -139,41 +148,51 @@ private fun RecoveryCode(s: CrackState) {
 
 @Composable
 fun Header(s: CrackState, title: String? = null, account: Boolean = true) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = if (title == null) inset else 10.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = if (title == null) inset else 10.dp),
         verticalAlignment=Alignment.CenterVertically) {
-        if (title == null) Image(painterResource(if (paint.dark) Res.drawable.night_crack else Res.drawable.crack),"Crack",
-            Modifier.width(if (compact.current) 101.dp else 119.dp).aspectRatio(330f/94))
-        else {
+        if (title == null) {
+            Image(painterResource(if (paint.dark) Res.drawable.night_crack else Res.drawable.crack),"Crack",
+                Modifier.width(if (compact.current) 108.dp else 128.dp).aspectRatio(330f/94))
+            Spacer(Modifier.weight(1f))
+        } else {
             Tap("Back", Mark.Back, s::back)
-            Label(title,19,weight = 850)
+            Label(title,20,weight = 900,modifier=Modifier.weight(1f))
         }
-        Spacer(Modifier.weight(1f))
         val user = s.user
         if (account && user != null) {
             Row(Modifier.widthIn(max = if (compact.current) 148.dp else 185.dp)
-                .heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = s::account)
-                .padding(3.dp),verticalAlignment=Alignment.CenterVertically) {
-                Face(user.avatar,31); Gap(6)
-                Label("@${user.username}",15,modifier=Modifier.weight(1f,fill=false),lines=1)
-                Gap(4); Glyph(Mark.Down,size=15)
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(CircleShape)
+                .semantics { if (title != null) contentDescription = "Your account" }
+                .clickable(enabled=!s.busy,onClickLabel="Your account",onClick=s::account)
+                .padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                Face(user.avatar,34)
+                if (title == null || !compact.current) {
+                    Gap(6)
+                    Label("@${user.username}",14,modifier=Modifier.weight(1f,fill=false),lines=1)
+                    Gap(3); Glyph(Mark.Down,size=15)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Bottom(s: CrackState) {
+internal fun Bottom(s: CrackState, onReselect: () -> Unit) {
     HorizontalDivider(color=paint.line)
     BoxWithConstraints(Modifier.fillMaxWidth().background(paint.surface).padding(horizontal=10.dp, vertical=12.dp)) {
         val stacked = maxWidth < with(androidx.compose.ui.platform.LocalDensity.current) { 275.sp.toDp() }
         @Composable fun Tab(to: Screen, icon: Mark, title: String) {
             val active = s.screen == to
             val c = if (active) paint.focus else paint.muted
-            Column(Modifier.clip(RoundedCornerShape(14.dp)).semantics { selected = active }
-                .clickable(role=Role.Tab) {
-                    s.showFeed(to,if (to == Screen.Mine) s.mineFilter else s.homeFilter)
+            Column(Modifier.sizeIn(minWidth=56.dp,minHeight=48.dp).clip(RoundedCornerShape(14.dp)).semantics { selected = active }
+                .clickable(enabled = !s.busy, role = Role.Tab) {
+                    if (active) onReselect() else s.showFeed(to,if (to == Screen.Mine) s.mineFilter else s.homeFilter)
                 }.padding(horizontal=5.dp,vertical=3.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                Glyph(icon,c,23); Label(title,13,c)
+                Box(Modifier.width(50.dp).height(28.dp).background(
+                    if (active) paint.tint else Color.Transparent, CircleShape),contentAlignment=Alignment.Center) {
+                    Glyph(icon,c,21)
+                }
+                Gap(2); Label(title,12,c,if (active) 850 else 650)
             }
         }
         Column {
@@ -189,70 +208,6 @@ private fun Bottom(s: CrackState) {
                 Tab(Screen.Mine,Mark.Mine,"My cracks")
             }
         }
-    }
-}
-
-@Composable
-private fun Feed(s: CrackState) {
-    val mine = s.screen == Screen.Mine
-    val filter = if (mine) s.mineFilter else s.homeFilter
-    var menu by remember { mutableStateOf(false) }
-    val scroll = rememberLazyListState()
-    LaunchedEffect(filter,s.feed.firstOrNull()?.id) { scroll.scrollToItem(0) }
-    Column(Modifier.fillMaxSize()) {
-        Header(s)
-        LazyColumn(Modifier.fillMaxWidth().weight(1f),state = scroll,
-            contentPadding=PaddingValues(start=inset,end=inset,bottom=18.dp,top=8.dp),
-            verticalArrangement=Arrangement.spacedBy(19.dp)) {
-            item {
-                if (mine) {
-                    Label("My cracks",31,weight=900)
-                    Gap(17)
-                    Row(Modifier.fillMaxWidth().background(paint.quiet,RoundedCornerShape(16.dp)).padding(4.dp)) {
-                        listOf(Filter.Open, Filter.Ended).forEach { tab ->
-                            val selected = filter == tab
-                            Box(Modifier.weight(1f).heightIn(min=46.dp).clip(RoundedCornerShape(13.dp))
-                                .background(if (selected) paint.surface else Color.Transparent)
-                                .semantics { this.selected = selected }
-                                .clickable(role = Role.Tab) { s.showFeed(Screen.Mine,tab) },
-                                contentAlignment=Alignment.Center) {
-                                Label(tab.label,15,if (selected) paint.ink else paint.muted)
-                            }
-                        }
-                    }
-                } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        Row(Modifier.heightIn(min=48.dp).clickable { menu = true },
-                            verticalAlignment=Alignment.CenterVertically) {
-                            Label("${filter.label} cracks",if (compact.current) 23 else 27,weight=900,
-                                modifier=Modifier.weight(1f,fill=false))
-                            Gap(5); Glyph(Mark.Down,size=16)
-                        }
-                        DropdownMenu(menu,{ menu = false }) {
-                            Filter.entries.forEach { choice ->
-                                DropdownMenuItem(text = { Label("${choice.label} cracks") },
-                                    onClick={ menu=false; s.showFeed(Screen.Home,choice) })
-                            }
-                        }
-                    }
-                    if (filter == Filter.Open) Action("Shuffle",Mark.Shuffle,paint.focus,paint.tint) {
-                        s.showFeed(Screen.Home,Filter.Open)
-                    } else Action("Refresh",fg=paint.focus,bg=paint.tint) { s.showFeed(Screen.Home,filter) }
-                }
-            }
-            items(s.feed,key={it.id}) { root -> Joke(s,root,false) }
-            if (!s.busy && s.feed.isEmpty() && s.message == null) item {
-                Empty(if (mine) "No ${filter.label.lowercase()} cracks yet" else "Nothing here yet",
-                    if (filter == Filter.Ended) "Conversations stay readable after they end."
-                    else "Start a conversation with your own joke.")
-            }
-            if (s.hasMore) item {
-                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-                    Action("Show more cracks",Mark.Down,paint.muted) { s.showFeed(s.screen, filter, true) }
-                }
-            }
-        }
-        Bottom(s)
     }
 }
 
@@ -312,6 +267,18 @@ private fun Sheet(s: CrackState) {
                 interactionSource=remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {}
             .verticalScroll(rememberScrollState()).padding(inset)) {
             if (s.message != null) Notice(s)
+            if (s.confirmDiscard) {
+                Label("Discard your draft?",24,weight=900)
+                Gap(8)
+                Label("Your text will be lost if you leave.",16,paint.muted,500)
+                Gap(18)
+                Primary("Keep writing",onClick=s::back)
+                Gap(9)
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+                    Action("Discard draft",fg=paint.warn,onClick=s::discard)
+                }
+                return@Column
+            }
             if (target == null) {
                 Label("End this crack?",25,weight=900)
                 Gap(9)

@@ -24,6 +24,16 @@ class InteractionTest {
             CrackApp(state, dark)
         }
         fun draw() = repeat(3) { scene.render().close() }
+        fun swipeRight(y: Int, distance: Int) {
+            draw()
+            fun pointer(type: PointerEventType, x: Int) {
+                scene.sendPointerEvent(type, Offset(x * 2f, y * 2f), type = PointerType.Touch)
+                draw()
+            }
+            pointer(PointerEventType.Press, 65)
+            for (step in 1..6) pointer(PointerEventType.Move, 65 + distance * step / 6)
+            pointer(PointerEventType.Release, 65 + distance)
+        }
         fun tap(x: Int, y: Int) {
             draw()
             val point = Offset(x * 2f, y * 2f)
@@ -61,32 +71,44 @@ class InteractionTest {
     }
 
     @Test fun dishAndNestedReplySelectTheRightTarget() = phone(reader) {
-        tap(307, 272)
+        tap(167, 801)
         assertEquals(root.id, state.draft?.root)
         assertNull(state.draft?.parent)
         tap(33, 34)
-        tap(300, 505)
+        tap(340, 476)
         assertTrue(state.discussion!!.expanded.isEmpty())
         assertEquals(1, state.discussion!!.rows().size)
-        tap(300, 505)
+        tap(340, 476)
         assertEquals(2, state.discussion!!.rows().size)
-        tap(83, 505)
+        tap(83, 476)
         assertEquals(root.id, state.draft?.root)
         assertEquals(direct.id, state.draft?.parent)
     }
 
+    @Test fun swipeOnlyOpensAnEligibleReplyAfterThreshold() = phone(reader) {
+        swipeRight(415, 38)
+        assertNull(state.draft)
+        swipeRight(415, 145)
+        assertEquals(direct.id, state.draft?.parent)
+        assertTrue(state.draft!!.text.isEmpty())
+        state.back()
+        state.discussion = state.discussion!!.copy(root = root.copy(endedAt = "2026-01-01T12:00:00Z"))
+        swipeRight(415, 145)
+        assertNull(state.draft)
+    }
+
     @Test fun cancelEndThenReadClosedThread() = phone(owner, dark = true) {
-        tap(294, 260)
+        tap(304, 804)
         assertTrue(state.confirmEnd)
         tap(195, 800)
         assertFalse(state.confirmEnd)
         assertFalse(state.discussion!!.root.closed)
         state.discussion = state.discussion!!.copy(root = root.copy(endedAt = "2026-01-01T12:00:00Z"))
-        tap(294, 260)
+        tap(304, 804)
         assertFalse(state.confirmEnd)
-        tap(83, 546)
+        tap(83, 476)
         assertNull(state.draft)
-        tap(300, 546)
+        tap(340, 476)
         assertTrue(state.discussion!!.expanded.isEmpty())
     }
 }

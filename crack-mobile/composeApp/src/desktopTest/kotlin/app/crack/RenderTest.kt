@@ -47,7 +47,8 @@ class RenderTest {
             render("welcome")
             state.user = nina
             state.feed = listOf(cooking,chat)
-            state.faces = mapOf(1L to listOf("peach","lilac"),2L to listOf("lime","lilac"))
+            state.previews = mapOf(1L to lines.first(),
+                2L to Dish(8,2,null,sarah,"Then why do you skip leg day?",false,3,0))
             state.hasMore = true
             state.screen = Screen.Home
             render("home")
@@ -58,6 +59,8 @@ class RenderTest {
             render("home-tablet",800,1024,dark=true)
             state.screen = Screen.Thread
             state.discussion = Discussion(cooking,lines.associateBy { it.id },setOf(2L,3L))
+            render("thread-phone")
+            render("thread-dark",dark=true)
             render("thread",height=1170)
             render("thread-small",width=320,height=1320)
             render("thread-large-text",320,1620,dark=true,scale=1.35f)
@@ -81,6 +84,11 @@ class RenderTest {
             state.discussion = state.discussion!!.copy(root=cooking)
             state.draft = Draft(1,2,"And you still came down with a plate.")
             render("reply")
+            render("reply-short",width=320,height=290)
+            render("reply-dark",dark=true)
+            state.confirmDiscard=true
+            render("discard")
+            state.confirmDiscard=false
             state.user = nina
             state.discussion = state.discussion!!.copy(root=done)
             state.draft = Draft(1,2,"Someone had to save the leftovers.",closed=true)

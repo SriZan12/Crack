@@ -51,7 +51,7 @@ class PrivateDeviceTest {
             see(dish)
             ui.onNodeWithText("Dish back").performScrollTo().performClick()
             ui.onNodeWithContentDescription("Dish back").performTextInput(reply)
-            ui.onNode(hasText("Dish back") and hasClickAction()).performClick()
+            ui.onNodeWithContentDescription("Send Dish back").performClick()
             ui.waitUntil(45_000) { ui.onAllNodesWithContentDescription("Dish back").fetchSemanticsNodes().isEmpty() }
             see(reply)
             ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
@@ -64,7 +64,7 @@ class PrivateDeviceTest {
                 check(done.closed && done.directCount == 1 && done.totalCount == 2)
                 other.logout()
             }
-            ui.onAllNodesWithText("@$owner").onFirst().performClick()
+            ui.onNodeWithContentDescription("Your account").performClick()
             see("Sign out")
             ui.onNodeWithText("Sign out").performScrollTo().performClick()
             see("Grab the mic")

@@ -4,6 +4,8 @@ See the [Phase 07 staging guide](../crack-staging/README.md) for the isolated HT
 
 One joke, many Dishes, one shared ending. The Android and iOS hosts share Compose screens and Kotlin networking with a JVM desktop development client. Use the [build prompt](PHASE-05.md) for scope and the [Phase 06 QA report](QA-report.md) for current test coverage and release gaps. The [Phase 05 baseline](VERIFICATION.md) is preserved for comparison.
 
+See the [design review and screen comparisons](docs/conversation-design.md) for the discovery, Dish back and writing interactions.
+
 ## Start the API
 
 Use the reviewed Phase 04 backend in a sibling folder named crack-backend. You need Docker Compose v2. In a fresh backend directory, copy .env.example to .env once. Leave an existing .env in place.
@@ -73,8 +75,10 @@ Android unit tests use Robolectric with Android 15. The first run needs access t
 | commonMain/kotlin/app/crack/Models.kt | Serialized IDs, nullable redactions, immutable drafts and iterative tree traversal |
 | commonMain/kotlin/app/crack/Client.kt | Ktor REST calls, serialized credential refresh, authenticated WebSocket and paged replay |
 | commonMain/kotlin/app/crack/State.kt | Navigation, visibility, open and ended state, posting and recovery after disconnect |
-| commonMain/kotlin/app/crack/App.kt | Sign-in, signup, account recovery, discovery, history, account and safety controls |
-| commonMain/kotlin/app/crack/Thread.kt | Thread, independent branch expansion, replies and writing |
+| commonMain/kotlin/app/crack/App.kt | Sign-in, signup, account recovery, navigation and safety controls |
+| commonMain/kotlin/app/crack/Discover.kt | Discovery, history, Shuffle and interactive previews |
+| commonMain/kotlin/app/crack/Thread.kt | Thread, branch expansion, reply gestures and activity cues |
+| commonMain/kotlin/app/crack/Composer.kt | Inline replies, new jokes and recoverable unsent text |
 | commonMain/kotlin/app/crack/Style.kt | Theme, actions, icons and artwork resources |
 | androidMain, iosMain, desktopMain | Platform hosts and lifecycle. The native iOS host and Keychain implementation are under iosApp |
 | commonTest, desktopTest, androidUnitTest | Local logic, opt-in server integration, headless Compose touch and rendering tests, Android activity tests |
@@ -84,5 +88,5 @@ Android unit tests use Robolectric with Android 15. The first run needs access t
 - Release builds default to an intentionally unresolvable HTTPS address. Supply **-PcrackOrigin=https://your-domain** on Android and **CRACK_ORIGIN** in Xcode. Use an origin without an API path. Configure the reviewed backend's allowed hosts and TLS proxy to accept that host for HTTPS and WSS.
 - Provide signing identities outside source control. The source contains no production URL, private keys, account credentials or backend data.
 - Android uses a Keystore key and encrypted local preferences. iOS stores the session in the device-only Keychain. Recovery codes are shown once. Sign-in is required after an ambiguous refresh response. On a network failure during logout, local credentials are erased and the server session may persist until expiry.
-- The composer keeps unsent text and the retry key in memory. Editing a trimmed payload creates a fresh UUID. Leaving the composer or terminating the app discards the draft. There is no background posting queue.
-- The initial two discovery cards can load up to three real author previews each. Other pages omit preview faces to limit requests. History tabs omit totals because the API returns paginated results without a total. Deeper branches remain navigable with a capped indent and a tappable parent reference.
+- The composer keeps unsent text and the retry key in memory. Editing a trimmed payload creates a fresh UUID. Leaving with unsent text prompts for confirmation. A conversation that closes during composition offers a copy action. Terminating the app discards the draft. There is no background posting queue.
+- Each of the two discovery cards can show a visible direct Dish from a sample of up to three. Other pages make no extra preview requests. History tabs omit totals because the API returns paginated results without a total. Deeper branches remain navigable with a capped indent and a tappable parent reference.
