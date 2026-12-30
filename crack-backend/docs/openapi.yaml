@@ -406,7 +406,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RootPage'
+                $ref: '#/components/schemas/FeedPage'
           description: ''
         '400':
           content:
@@ -1927,7 +1927,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Root'
+        previews:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
       required:
+      - previews
+      - results
+    FeedPage:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Root'
+        previews:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+        next_before:
+          type: integer
+          nullable: true
+          format: int64
+      required:
+      - next_before
+      - previews
       - results
     Line:
       type: object

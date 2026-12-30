@@ -10,6 +10,7 @@ from .serializers import (
     ChangePage,
     Discover,
     DiscoverResult,
+    FeedPage,
     History,
     Line,
     Publish,
@@ -30,6 +31,12 @@ def request_key(request):
         raise serializers.ValidationError({"Idempotency-Key": "Send a UUID in this header."}) from e
 
 
+def with_previews(user, response):
+    ids = [row["id"] for row in response.data["results"] if row["direct_count"]]
+    response.data["previews"] = Line(queries.previews(user, ids), many=True).data if ids else []
+    return response
+
+
 def listing(request, own):
     params = clean(History, request.query_params)
     qs = queries.roots(request.user)
@@ -37,11 +44,12 @@ def listing(request, own):
         qs = qs.filter(author=request.user)
     if params["status"] != "all":
         qs = qs.filter(ended_at__isnull=params["status"] == "open")
-    return page(qs, Root, params)
+    response = page(qs, Root, params)
+    return response if own else with_previews(request.user, response)
 
 
 class RootsView(APIView):
-    @contract(root_page, query=History, operation_id="cracks_list")
+    @contract(FeedPage, query=History, operation_id="cracks_list")
     def get(self, request):
         return listing(request, False)
 
@@ -63,7 +71,7 @@ class DiscoverView(APIView):
     @contract(DiscoverResult, query=Discover)
     def get(self, request):
         items = queries.discover(request.user, **clean(Discover, request.query_params))
-        return Response({"results": Root(items, many=True).data})
+        return with_previews(request.user, Response({"results": Root(items, many=True).data}))
 
 
 class RootView(APIView):

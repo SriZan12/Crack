@@ -1,6 +1,6 @@
 import random
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Subquery
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import ValidationError
 
@@ -34,6 +34,18 @@ def discover(user, limit, exclude):
     if len(batch) < limit:
         batch += list(qs.filter(slot__lt=pivot)[: limit - len(batch)])
     return batch
+
+
+def previews(user, root_ids):
+    """One visible direct Dish per root, with a bounded sibling lookup per strip."""
+    latest = (
+        lines(user)
+        .filter(crack_id=OuterRef("pk"), parent=None, hidden=False)
+        .order_by("-id")
+        .values("pk")[:1]
+    )
+    ids = Crack.objects.filter(pk__in=root_ids).values(preview=Subquery(latest))
+    return Dish.objects.filter(pk__in=ids).select_related("author")
 
 
 def events(crack, after, limit):
