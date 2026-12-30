@@ -9,7 +9,9 @@ enum class Filter(val label: String, val query: String) {
     Open("Open", "open"), Ended("Ended", "ended"), All("All", "all")
 }
 
-private fun Dish.canPreview(root: Long) =
+private const val SAMPLE_SIZE = 10
+
+internal fun Dish.canPreview(root: Long) =
     crackId == root && parentId == null && !hidden && author != null && !body.isNullOrBlank()
 
 class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
@@ -23,6 +25,17 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     var mineFilter by mutableStateOf(Filter.Open)
     var feed by mutableStateOf<List<Crack>>(emptyList())
     var previews by mutableStateOf<Map<Long, Dish>>(emptyMap())
+    var dishesMasked by mutableStateOf(false)
+        private set
+    private var revealed by mutableStateOf(emptySet<Long>())
+
+    fun toggleDishes() {
+        dishesMasked = !dishesMasked
+        revealed = emptySet()
+    }
+
+    fun masked(dish: Dish) = dishesMasked && dish.id !in revealed
+    fun reveal(dish: Dish) { revealed = revealed + dish.id }
     var feedVersion by mutableStateOf(0)
         private set
     var activityDish by mutableStateOf<Long?>(null)
@@ -49,6 +62,7 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
         screen = Screen.Welcome
         user = null; recovery = null; discussion = null; draft = null
         feed = emptyList(); previews = emptyMap(); hidden = emptyList(); options = null
+        dishesMasked = false; revealed = emptySet()
         confirmEnd = false; confirmDiscard = false; activityDish = null; recent = emptyList(); hiddenBefore = null
         before = null; hasMore = false; applied = 0L; focusDish = null
         homeFilter = Filter.Open; mineFilter = Filter.Open
@@ -152,6 +166,40 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     fun showFeed(to: Screen, filter: Filter, more: Boolean = false) {
         work({ showFeed(to, filter, more) }) { loadFeed(to, filter, more) }
     }
+
+    private suspend fun sample(): Page<Crack> {
+        // One extra result tells us whether to offer the chronological continuation.
+        val limit = SAMPLE_SIZE + 1
+        val first = api.random(recent, limit)
+        if (first.results.size >= limit || recent.isEmpty()) return first
+        val fill = api.random(first.results.map { it.id }, limit - first.results.size)
+        return Page(first.results + fill.results, previews = first.previews?.plus(fill.previews.orEmpty()))
+    }
+
+    private suspend fun snippets(batch: List<Crack>, lines: List<Dish>?): Map<Long, Dish> {
+        val roots = batch.filter { it.directCount > 0 }.map { it.id }.toSet()
+        if (lines != null) {
+            return lines.filter { it.crackId in roots && it.canPreview(it.crackId) }
+                .associateBy { it.crackId }
+        }
+        // During a rolling upgrade, keep the old two-request cap for legacy servers.
+        return coroutineScope {
+            roots.take(2).map { id ->
+                async {
+                    try {
+                        api.children(id, null, limit = 3).results.firstOrNull {
+                            it.canPreview(id)
+                        }?.let { id to it }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if (api.session.value == null) throw e
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+    }
+
     private suspend fun loadFeed(to: Screen, filter: Filter, more: Boolean = false) {
         val mine = to == Screen.Mine
         // Enter the feed immediately after sign-in or leaving a newly published thread.
@@ -163,49 +211,20 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
             before = null
         }
         // Commit a batch together. A slow or failed shuffle keeps the current jokes readable.
-        val sample = !mine && filter == Filter.Open && !more
-        val result: List<Crack>
-        val next: Long?
-        val another: Boolean
-        val snippets: Map<Long, Dish>
-        if (sample) {
-            var candidates = api.random(recent, limit = 3)
-            if (candidates.size < 3 && recent.isNotEmpty()) {
-                candidates = candidates + api.random(candidates.map { it.id }, limit = 3 - candidates.size)
-            }
-            result = candidates.take(2)
-            another = candidates.size > 2
-            next = null
-            // Reuse the two existing preview requests. Redacted content is never a teaser.
-            snippets = supervisorScope {
-                result.filter { it.directCount > 0 }.map { root ->
-                    async {
-                        try {
-                            api.children(root.id, null, limit = 3).results.firstOrNull {
-                                it.canPreview(root.id)
-                            }?.let { root.id to it }
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) {
-                            if (api.session.value == null) throw e
-                            null
-                        }
-                    }
-                }.awaitAll().filterNotNull().toMap()
-            }
-            recent = (recent + result.map { it.id }).takeLast(60)
-        } else {
-            val page = api.history(mine, filter.query, if (more) before else null)
-            next = page.before
-            another = next != null
-            result = if (more) (feed + page.results).distinctBy { it.id } else page.results
-            snippets = if (more) previews else emptyMap()
-        }
+        val shuffle = !mine && filter == Filter.Open && !more
+        val page = if (shuffle) sample() else api.history(mine, filter.query, if (more) before else null)
+        val batch = if (shuffle) page.results.take(SAMPLE_SIZE) else page.results
+        val visible = if (mine) emptyMap() else snippets(batch, page.previews)
+        if (shuffle) recent = (recent + batch.map { it.id }).takeLast(60)
         if (mine) mineFilter = filter else homeFilter = filter
-        before = next
-        feed = result
-        previews = snippets
-        hasMore = another
-        if (!more) feedVersion++
+        before = page.before
+        feed = if (more) (feed + batch).distinctBy { it.id } else batch
+        previews = if (more) (previews - batch.map { it.id }.toSet()) + visible else visible
+        hasMore = if (shuffle) page.results.size > SAMPLE_SIZE else page.before != null
+        if (!more) {
+            revealed = emptySet()
+            feedVersion++
+        }
         screen = to
     }
 
@@ -217,7 +236,17 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
     private suspend fun enter(id: Long, write: Boolean, replyTo: Long?) {
         val root = api.crack(id)
         val initial = api.children(id, null)
-        discussion = Discussion(root).page(null, initial)
+        // Hidden rows or new arrivals may push a visible preview off page one.
+        val target = if (root.closed || replyTo == null) null else {
+            val line = initial.results.firstOrNull { it.id == replyTo }
+                ?: if (initial.before != null) {
+                    try { api.dish(replyTo) }
+                    catch (e: ApiError) { if (e.status == 404) null else throw e }
+                } else null
+            line?.takeIf { it.id == replyTo && it.canPreview(id) }
+        }
+        val thread = Discussion(root).page(null, initial)
+        discussion = if (target == null) thread else thread.merge(target)
         applied = root.revision
         focusDish = null
         activityDish = null
@@ -226,7 +255,6 @@ class CrackState(val api: CrackApi, private val scope: CoroutineScope) {
         if (root.closed) return
         if (replyTo != null) {
             // A teaser can go stale. Never silently retarget a comeback to the root.
-            val target = initial.results.firstOrNull { it.id == replyTo && it.canPreview(id) }
             if (target == null) {
                 previews = previews - id
                 message = "That Dish is no longer in view. Choose a reply in the thread."

@@ -6,7 +6,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.test.*
 
 /** Exercise the shared composables with real press/release events in a fixed phone viewport. */
@@ -53,6 +58,40 @@ class InteractionTest {
         val phone = Phone(state, dark)
         try { phone.check() }
         finally { phone.scene.close(); scope.cancel(); state.api.close() }
+    }
+
+    @Test fun stripSeparatesReadingRevealingAndReplying() = runTest {
+        var requests = 0
+        val api = CrackApi("https://example.invalid", MemoryStore(), HttpClient(MockEngine { request ->
+            requests++
+            if (request.url.encodedPath.endsWith("/dishes/"))
+                respond(Json.encodeToString(Page(listOf(direct))))
+            else respond(Json.encodeToString(root))
+        }))
+        api.session.value = Session(reader, "access", "refresh")
+        val state = CrackState(api, this)
+        state.user = reader
+        state.feed = listOf(root)
+        state.previews = mapOf(root.id to direct)
+        state.screen = Screen.Home
+        val phone = Phone(state, false)
+        try {
+            phone.tap(315, 77)
+            assertTrue(state.masked(direct))
+            phone.tap(300, 159)
+            assertFalse(state.masked(direct))
+            assertEquals(0, requests)
+            phone.tap(75, 159)
+            while (state.busy) yield()
+            assertEquals(Screen.Thread, state.screen)
+            assertNull(state.draft)
+            state.back()
+            assertFalse(state.masked(direct))
+            phone.tap(300, 159)
+            while (state.busy) yield()
+            assertEquals(direct.id, state.draft?.parent)
+            assertEquals(root.id, state.draft?.root)
+        } finally { phone.scene.close(); api.close() }
     }
 
     @Test fun newCrackAndCancel() = phone(reader) {

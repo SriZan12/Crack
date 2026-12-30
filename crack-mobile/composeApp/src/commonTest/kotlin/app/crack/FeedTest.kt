@@ -28,14 +28,58 @@ class FeedTest {
         })
         try {
             val state = CrackState(api, this)
-            for (count in listOf(1, 2, 2, 3, 5, 0)) {
+            for (count in listOf(1, 2, 5, 8, 10, 11, 11, 20, 0)) {
                 size = count
                 state.showFeed(Screen.Home, Filter.Open)
                 while (state.busy) yield()
                 assertNull(state.message)
-                assertEquals(minOf(2, count), state.feed.distinctBy { it.id }.size)
-                assertEquals(count > 2, state.hasMore)
+                assertEquals(minOf(10, count), state.feed.distinctBy { it.id }.size)
+                assertEquals(count > 10, state.hasMore)
             }
+        } finally { api.close() }
+    }
+
+    @Test fun homeBatchesOnlyVisibleDirectDishesAndPreservesRevealsThroughPaging() = runTest {
+        val roots = (1L..12L).map { root.copy(id = it, directCount = 1, totalCount = 1) }
+        fun preview(id: Long) = Dish(id + 100, id, null, user, "Reply $id", false, 2, 0)
+        var requests = 0
+        val api = client(MockEngine { request ->
+            requests++
+            val page = if (request.url.encodedPath.endsWith("/discover/")) {
+                Page(roots.take(11), previews = listOf(
+                    preview(1), preview(2), preview(3).copy(hidden = true),
+                    preview(4).copy(parentId = 3), preview(5).copy(author = null),
+                    preview(6).copy(body = " "), preview(11), preview(12)
+                ))
+            } else Page(roots.takeLast(3), previews = listOf(preview(12)))
+            respond(Json.encodeToString(page))
+        })
+        try {
+            val state = CrackState(api, this)
+            state.showFeed(Screen.Home, Filter.Open)
+            while (state.busy) yield()
+            assertEquals(1, requests)
+            assertEquals(10, state.feed.size)
+            assertEquals(setOf(1L, 2L), state.previews.keys)
+            assertTrue(state.hasMore)
+            state.toggleDishes()
+            state.reveal(preview(1))
+            assertFalse(state.masked(preview(1)))
+            assertTrue(state.masked(preview(2)))
+            assertTrue(state.masked(preview(1).copy(id = 999)))
+            state.showFeed(Screen.Home, Filter.Open, more = true)
+            while (state.busy) yield()
+            assertEquals(2, requests)
+            assertEquals(roots, state.feed)
+            assertFalse(state.hasMore)
+            assertFalse(state.masked(preview(1)))
+            assertTrue(state.masked(preview(12)))
+            assertEquals(setOf(1L, 2L, 12L), state.previews.keys)
+            state.showFeed(Screen.Home, Filter.Open)
+            while (state.busy) yield()
+            assertTrue(state.masked(preview(1)))
+            state.toggleDishes()
+            assertFalse(state.masked(preview(1)))
         } finally { api.close() }
     }
 
@@ -149,6 +193,39 @@ class FeedTest {
             openPreview()
             assertTrue(state.discussion!!.root.closed)
             assertNull(state.draft)
+        } finally { api.close() }
+    }
+
+    @Test fun olderVisiblePreviewIsVerifiedAndMergedWithoutLosingTheCursor() = runTest {
+        val line = Dish(8, 1, null, Member(9, "tina", "heart"), "Nice try.", false, 2, 0)
+        val muted = line.copy(id = 9, hidden = true, author = null, body = null)
+        var target = line
+        val api = client(MockEngine { request ->
+            when {
+                request.url.encodedPath.endsWith("/dishes/8/") -> respond(Json.encodeToString(target))
+                request.url.encodedPath.endsWith("/dishes/") ->
+                    respond(Json.encodeToString(Page(listOf(muted), before = muted.id)))
+                else -> respond(Json.encodeToString(root.copy(directCount = 2, totalCount = 2)))
+            }
+        })
+        try {
+            val state = CrackState(api, this)
+            state.user = user
+            state.screen = Screen.Home
+            state.feed = listOf(root)
+            state.open(root, replyTo = line.id)
+            while (state.busy) yield()
+            assertEquals(line.id, state.draft?.parent)
+            assertEquals(line, state.discussion?.lines?.get(line.id))
+            assertEquals(muted.id, state.discussion?.pages?.get(null))
+            state.back()
+            state.back()
+            target = line.copy(crackId = 42)
+            state.open(root, replyTo = line.id)
+            while (state.busy) yield()
+            assertNull(state.draft)
+            assertNull(state.discussion?.lines?.get(line.id))
+            assertNotNull(state.message)
         } finally { api.close() }
     }
 

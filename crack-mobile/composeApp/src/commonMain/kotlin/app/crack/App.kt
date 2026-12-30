@@ -148,25 +148,30 @@ private fun RecoveryCode(s: CrackState) {
 
 @Composable
 fun Header(s: CrackState, title: String? = null, account: Boolean = true) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = if (title == null) inset else 10.dp),
+    val home = s.screen == Screen.Home
+    Row(Modifier.fillMaxWidth().heightIn(min = if (home) 54.dp else 68.dp)
+        .padding(start = if (title == null) inset else 10.dp, end = if (home || title != null) 10.dp else inset),
         verticalAlignment=Alignment.CenterVertically) {
         if (title == null) {
             Image(painterResource(if (paint.dark) Res.drawable.night_crack else Res.drawable.crack),"Crack",
-                Modifier.width(if (compact.current) 108.dp else 128.dp).aspectRatio(330f/94))
+                Modifier.width(if (compact.current || home) 108.dp else 128.dp).aspectRatio(330f/94))
+            if (home) Box(Modifier.offset(y = (-10).dp)) { Glyph(Mark.Bolt, paint.accent, 14) }
             Spacer(Modifier.weight(1f))
+            if (home) FeedRefresh(s, s.homeFilter)
         } else {
             Tap("Back", Mark.Back, s::back)
             Label(title,20,weight = 900,modifier=Modifier.weight(1f))
         }
         val user = s.user
         if (account && user != null) {
-            Row(Modifier.widthIn(max = if (compact.current) 148.dp else 185.dp)
+            Row(Modifier.widthIn(max = if (home) 48.dp else if (compact.current) 148.dp else 185.dp)
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(CircleShape)
-                .semantics { if (title != null) contentDescription = "Your account" }
+                .semantics { if (home || title != null) contentDescription = "Your account" }
                 .clickable(enabled=!s.busy,onClickLabel="Your account",onClick=s::account)
-                .padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                .padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center) {
                 Face(user.avatar,34)
-                if (title == null || !compact.current) {
+                if (!home && (title == null || !compact.current)) {
                     Gap(6)
                     Label("@${user.username}",14,modifier=Modifier.weight(1f,fill=false),lines=1)
                     Gap(3); Glyph(Mark.Down,size=15)
@@ -179,7 +184,7 @@ fun Header(s: CrackState, title: String? = null, account: Boolean = true) {
 @Composable
 internal fun Bottom(s: CrackState, onReselect: () -> Unit) {
     HorizontalDivider(color=paint.line)
-    BoxWithConstraints(Modifier.fillMaxWidth().background(paint.surface).padding(horizontal=10.dp, vertical=12.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(paint.surface).padding(horizontal=10.dp, vertical=8.dp)) {
         val stacked = maxWidth < with(androidx.compose.ui.platform.LocalDensity.current) { 275.sp.toDp() }
         @Composable fun Tab(to: Screen, icon: Mark, title: String) {
             val active = s.screen == to

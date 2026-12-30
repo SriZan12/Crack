@@ -149,9 +149,9 @@ class CrackApi(
         finally { withContext(NonCancellable) { lock.withLock { save(null) } } }
     }
 
-    suspend fun random(recent: List<Long>, limit: Int = 2): List<Crack> {
+    suspend fun random(recent: List<Long>, limit: Int = 2): Page<Crack> {
         val skip = recent.takeLast(100).joinToString("") { "&exclude=$it" }
-        return json.decodeFromString<Page<Crack>>(request("discover/?limit=$limit$skip")).results
+        return json.decodeFromString(request("discover/?limit=$limit$skip"))
     }
     suspend fun history(mine: Boolean, status: String, before: Long? = null): Page<Crack> {
         val prefix = if (mine) "me/" else ""

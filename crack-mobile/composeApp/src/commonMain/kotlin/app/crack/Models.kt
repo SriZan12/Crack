@@ -45,7 +45,9 @@ data class Receipt(
 data class Page<T>(
     val results: List<T>,
     @SerialName("next_before") val before: Long? = null,
-    @SerialName("next_after") val after: Long? = null
+    @SerialName("next_after") val after: Long? = null,
+    // Absent on older servers. An empty array explicitly means no visible previews.
+    val previews: List<Dish>? = null
 )
 
 @Serializable

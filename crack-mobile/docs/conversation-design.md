@@ -2,14 +2,18 @@
 
 Crack has one loop. Someone starts a joke, someone else adds a Dish, and either can reply until the creator ends the conversation. The most important design question is **can a reader see the setup, understand who said what and jump in at the right line?**
 
-## The same conversation in both builds
+## Comic Strip Home
 
-These are renders of the shared Compose UI with fictional accounts. The comparison uses the same joke, replies and 390 × 844 dp viewport. The baseline comes from `dd00f35`. Neither image is a device photograph.
+These are shared Compose renders with fictional accounts in a 390 × 844 dp viewport. The baseline comes from `dd00f35`. The updated Home includes more examples to show how much fits before scrolling.
 
 | Screen | Before | Proposed |
 | --- | --- | --- |
 | Discovery | ![Two setups with participant icons](screens/home-before.png) | ![The setup and a clickable comeback on each card](screens/home.png) |
 | Reply | ![A separate page for writing a reply](screens/reply-before.png) | ![A quoted line and reply field beneath the conversation](screens/reply.png) |
+
+| 360 × 720 dp | Reveal one Dish | 135% type at 320 dp |
+| --- | --- | --- |
+| ![Five complete exchanges](screens/home-360.png) | ![One visible comeback and four Reveal controls](screens/home-reveal.png) | ![Setup and comeback stacked for larger type](screens/home-large-text.png) |
 
 | Reading | Dark mode | Writing |
 | --- | --- | --- |
@@ -23,9 +27,11 @@ This is a desk review of product documentation, design guidelines and published 
 
 [Discord's reply guide](https://support.discord.com/hc/en-us/articles/360057382374-Replies-FAQ) describes why a referenced message helps in fast conversations. [Slack's threads guide](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions) separates a conversation from the messages surrounding it and surfaces unread activity.
 
-Crack can make that relationship visible a step earlier. A face count tells you that people responded. A sample line tells you what kind of exchange you are joining. The two discovery cards reuse their existing preview requests, selecting one visible direct Dish per card when available. The choice is based on the returned order, without voting or ranking.
+Comic Strip pairs the setup with the newest visible direct Dish. The diagonal seam and bolt separate the two voices. At default text size the example set fits five complete exchanges at 360 × 720 and 390 × 772 dp. Long jokes grow to four lines per panel and open in full in the conversation. Above 120% text scale the panels stack.
 
-- Tap the joke to read. Tap **Dish** to answer the setup. Tap the quoted comeback to respond to its author. Only the send control publishes text.
+- Tap a setup to read. Answer it from the thread or tap **Dish first** on an empty, eligible Crack. Tap a visible comeback to respond to its author. Only the send control publishes text.
+- Try **Hide Dishes** to think of a comeback first. The covered answer is also removed from the accessibility tree. **Reveal** shows one line. Returning from a conversation preserves its reveal and scroll position. A new batch resets individual reveals. **Show Dishes** uncovers the feed.
+- The API supplies the previews in the same response as the setups. A single extra database query selects the newest visible direct Dish per root. The client requests ten open Cracks and one extra to decide whether to offer more.
 - Check the target against the freshly loaded thread. If it disappeared or became hidden, open the thread with a message. If the creator ended the Crack, open it for reading.
 - Keep **Open**, **Ended** and **All** visible on Home. Re-selecting the current bottom tab returns to the top. Only Shuffle explicitly requests a different sample. A small pool can still repeat jokes.
 

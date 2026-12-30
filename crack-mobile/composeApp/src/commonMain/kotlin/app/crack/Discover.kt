@@ -23,18 +23,23 @@ internal fun count(n: Int, singular: String, plural: String) = "$n " + if (n == 
 internal fun Feed(s: CrackState, scroll: LazyListState) {
     val mine = s.screen == Screen.Mine
     val filter = if (mine) s.mineFilter else s.homeFilter
+    val margin = if (mine) inset else if (compact.current) 10.dp else 14.dp
     Column(Modifier.fillMaxSize()) {
         Header(s)
+        if (!mine) Box(Modifier.padding(horizontal = margin)) { FeedControls(s, mine, filter) }
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f), state = scroll,
-            contentPadding = PaddingValues(start = inset, end = inset, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = margin, end = margin, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (mine) 16.dp else 10.dp)
         ) {
-            item(key = "filters") {
-                if (mine) { Label("My cracks", 29, weight = 900); Gap(6) }
+            if (mine) item(key = "filters") {
+                Label("My cracks", 29, weight = 900)
+                Gap(6)
                 FeedControls(s, mine, filter)
             }
-            items(s.feed, key = { it.id }) { root -> Joke(s, root, thread = false) }
+            items(s.feed, key = { it.id }) { root ->
+                if (mine) Joke(s, root, thread = false) else ComicStrip(s, root)
+            }
             if (!s.busy && s.feed.isEmpty() && s.message == null) item {
                 Empty(if (mine) "No ${filter.label.lowercase()} cracks yet" else "Nothing here yet",
                     if (filter == Filter.Ended) "Finished conversations will show up here."
@@ -53,13 +58,12 @@ internal fun Feed(s: CrackState, scroll: LazyListState) {
 
 @Composable
 private fun FeedControls(s: CrackState, mine: Boolean, filter: Filter) {
-    val shuffle = !mine && filter == Filter.Open
     val filters = if (mine) listOf(Filter.Open, Filter.Ended) else Filter.entries
     val p = paint
-    val iconOnly = compact.current || LocalDensity.current.fontScale > 1.12f
+    val iconOnly = LocalDensity.current.fontScale > 1.2f
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(if (compact.current) 6.dp else 12.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(if (compact.current) 4.dp else 8.dp)) {
             for (item in filters) {
                 val active = filter == item
                 Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
@@ -75,27 +79,43 @@ private fun FeedControls(s: CrackState, mine: Boolean, filter: Filter) {
                             }, p.accent, style = Stroke(3.4.dp.toPx(), cap = StrokeCap.Round))
                         }
                     }.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                    Label(item.label, 17, if (active) p.ink else p.muted, if (active) 900 else 600)
+                    Label(item.label, 15, if (active) p.ink else p.muted, if (active) 900 else 600)
                 }
             }
         }
         Gap(6)
-        val name = if (shuffle) "Shuffle" else "Refresh"
-        val turn = remember { Animatable(0f) }
-        val scope = rememberCoroutineScope()
-        Row(Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
-            .semantics { if (iconOnly) contentDescription = name }
-            .pressFeedback(!s.busy) {
-                scope.launch { turn.animateTo(turn.value + 360f, tween(360)) }
-                s.showFeed(s.screen, filter)
-            }.padding(vertical = 4.dp).background(p.tint, CircleShape)
-            .padding(horizontal = if (iconOnly) 8.dp else 13.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Box(Modifier.graphicsLayer { rotationZ = turn.value }) {
-                if (shuffle) Dice() else Glyph(Mark.Refresh, p.focus, 19)
+        if (mine) FeedRefresh(s, filter)
+        else {
+            val title = if (s.dishesMasked) "Show Dishes" else "Hide Dishes"
+            Row(Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                .semantics { if (iconOnly) contentDescription = title }
+                .pressFeedback(!s.busy, onClick = s::toggleDishes),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Glyph(if (s.dishesMasked) Mark.Show else Mark.Hide, p.focus, 17)
+                if (!iconOnly) { Gap(5); Label(title, 13, p.focus) }
             }
-            if (!iconOnly) { Gap(7); Label(name, 14, p.focus, 800) }
         }
+    }
+}
+
+@Composable
+internal fun FeedRefresh(s: CrackState, filter: Filter) {
+    val shuffle = s.screen == Screen.Home && filter == Filter.Open
+    val name = if (shuffle) "Shuffle" else "Refresh"
+    val iconOnly = LocalDensity.current.fontScale > 1.25f
+    val turn = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    Row(Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+        .semantics { if (iconOnly) contentDescription = name }
+        .pressFeedback(!s.busy) {
+            scope.launch { turn.animateTo(turn.value + 360f, tween(360)) }
+            s.showFeed(s.screen, filter)
+        }.padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Box(Modifier.graphicsLayer { rotationZ = turn.value }) {
+            if (shuffle) Dice() else Glyph(Mark.Refresh, paint.focus, 19)
+        }
+        if (!iconOnly) { Gap(7); Label(name, 14, paint.focus) }
     }
 }
 

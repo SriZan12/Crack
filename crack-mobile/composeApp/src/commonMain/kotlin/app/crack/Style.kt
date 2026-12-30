@@ -137,10 +137,10 @@ fun Tap(name: String, mark: Mark, action: () -> Unit) {
     }
 }
 
-fun Modifier.printed(shape: Shape, ink: Color, width: Dp = 1.5.dp) =
+fun Modifier.printed(shape: Shape, ink: Color, width: Dp = 1.5.dp, depth: Dp = 3.dp) =
     drawBehind {
         val outline = shape.createOutline(size, layoutDirection, this)
-        translate(top = 3.dp.toPx()) { drawOutline(outline, ink) }
+        translate(top = depth.toPx()) { drawOutline(outline, ink) }
     }.clip(shape).border(width, ink, shape)
 
 // Keep the hit area stationary. Only the artwork compresses on contact.
