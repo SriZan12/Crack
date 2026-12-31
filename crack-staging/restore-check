@@ -26,7 +26,18 @@ invalid=$(query "$target" "SELECT count(*) FROM conversations_crack c
     OR c.direct_count <> (SELECT count(*) FROM conversations_dish d WHERE d.crack_id=c.id AND d.parent_id IS NULL)
     OR c.total_count+1 <> COALESCE((SELECT max(position) FROM conversations_dish d WHERE d.crack_id=c.id),1)")
 [[ "$invalid" == "0" ]]
-[[ "$(query "$target" "SELECT count(*) FROM pg_trigger WHERE tgname IN ('guard_crack','guard_dish','count_dish') AND tgenabled='O'")" == "3" ]]
-[[ "$(query "$target" "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT has_schema_privilege('crack_app','public','CREATE') AND has_table_privilege('crack_app','conversations_dish','INSERT') FROM pg_roles WHERE rolname='crack_app'")" == t ]]
+[[ "$(query "$target" "SELECT count(*) FROM pg_trigger WHERE tgname IN ('guard_crack','guard_dish','count_dish','revoke_devices') AND tgenabled='O'")" == "4" ]]
+privileges=$(query "$target" "SELECT
+    NOT has_schema_privilege('crack_app','public','CREATE')
+    AND NOT has_table_privilege('crack_app','django_migrations','INSERT')
+    AND NOT has_table_privilege('crack_app','conversations_dish','DELETE')
+    AND NOT has_column_privilege('crack_app','accounts_user','is_staff','UPDATE')
+    AND NOT has_column_privilege('crack_app','safety_report','reviewed','UPDATE')
+    AND has_table_privilege('crack_app','conversations_dish','INSERT')
+    AND has_table_privilege('crack_app','accounts_devicesession','DELETE')
+    AND has_schema_privilege('crack_migrator','public','CREATE')
+    AND (SELECT count(*) = 2 AND bool_and(NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole)
+         FROM pg_roles WHERE rolname IN ('crack_app','crack_migrator'))")
+[[ "$privileges" == t ]] || { echo 'Restored role permissions differ from the expected policy.' >&2; exit 1; }
 echo 'PASS  Restored logical backup into a separate database and compared row counts and sequences'
 echo 'PASS  Restored thread counters, last positions, triggers and runtime role restrictions'

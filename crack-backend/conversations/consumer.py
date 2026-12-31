@@ -11,6 +11,7 @@ from redis.exceptions import RedisError
 
 from accounts.authentication import authenticate_header_bytes
 from common.api import MAX_ID
+from common.proxy import client_address
 
 from .queries import events, roots
 from .services import group
@@ -35,14 +36,18 @@ class ThreadConsumer(AsyncJsonWebsocketConsumer):
 
     @staticmethod
     def secure_transport(scope, headers):
-        if not settings.SECURE_SSL_REDIRECT:
+        if settings.TRUSTED_PROXIES:
+            peer = scope.get("client")
+            try:
+                client_address(
+                    peer[0] if peer else None,
+                    headers.get(b"x-forwarded-for", b"").decode("ascii"),
+                    headers.get(b"x-forwarded-proto", b"").decode("ascii"),
+                )
+            except ValueError:
+                return False
             return True
-        if settings.SECURE_PROXY_SSL_HEADER:
-            name, secure = settings.SECURE_PROXY_SSL_HEADER
-            header = name.removeprefix("HTTP_").replace("_", "-").lower().encode()
-            if header in headers:
-                return headers[header] == secure.encode()
-        return scope.get("scheme") == "wss"
+        return not settings.SECURE_SSL_REDIRECT or scope.get("scheme") == "wss"
 
     @database_sync_to_async
     def read(self, *, validate_only=False):
@@ -61,7 +66,16 @@ class ThreadConsumer(AsyncJsonWebsocketConsumer):
         return None, events(root, self.cursor, MAX_REPLAY)
 
     async def connect(self):
-        headers = dict(self.scope["headers"])
+        headers = {}
+        for name, value in self.scope["headers"]:
+            if name in headers and name in {
+                b"host",
+                b"authorization",
+                b"x-forwarded-for",
+                b"x-forwarded-proto",
+            }:
+                return await self.close(code=4403)
+            headers[name] = value
         host = split_domain_port(headers.get(b"host", b"").decode("latin1"))[0]
         if (
             not self.secure_transport(self.scope, headers)

@@ -4,7 +4,7 @@ All paths use /api/v1/ and trailing slashes. JSON only. Send Authorization with 
 
 | Method | Relative path | Semantics |
 |---|---|---|
-| POST | auth/register/ | username, avatar, password to session plus one-time recovery code |
+| POST | auth/register/ | username, avatar, password to session plus one-time recovery code. Restricted enrollment returns HTTP 403 with code **registration_closed**. |
 | POST | auth/login/ | username, password to session |
 | POST | auth/refresh/ | refresh token to rotated pair |
 | POST | auth/logout/ | revoke current device |

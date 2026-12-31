@@ -1,4 +1,4 @@
-FROM python:3.12-slim AS deps
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS deps
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
@@ -9,4 +9,7 @@ USER crack
 COPY --chown=crack:crack . .
 RUN DJANGO_DEBUG=1 python manage.py collectstatic --noinput
 EXPOSE 8000
-CMD ["daphne","-b","0.0.0.0","-p","8000","--access-log","/dev/null","config.asgi:application"]
+CMD ["daphne","-b","0.0.0.0","-p","8000","--access-log","/dev/null", \
+     "--websocket-max-message-size","65536","--websocket-max-frame-size","65536", \
+     "--websocket_connect_timeout","10","--ping-interval","25","--ping-timeout","15", \
+     "config.asgi:application"]

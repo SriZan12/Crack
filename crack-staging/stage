@@ -5,10 +5,15 @@ umask 077
 if [[ ${1:-} == init ]]; then exec python3 init.py; fi
 test -s .state/stack.env || { echo "Run ./stage init once in this folder." >&2; exit 1; }
 # Read secrets from this deployment only. Never inherit application secrets from development.
-unset STAGE_ADMIN STAGE_APP STAGE_REDIS STAGE_SECRET
+unset STAGE_ADMIN STAGE_MIGRATOR STAGE_APP STAGE_REDIS STAGE_SECRET
 stack() { docker compose --project-name crack-private --env-file .state/stack.env -f compose.yaml "$@"; }
 case "${1:-}" in
-    up) stack up --build --wait --wait-timeout 240 -d
+    up)
+        # Preserve the existing Phase 07 identity when adding the migration login.
+        if ! grep -q '^STAGE_MIGRATOR=' .state/stack.env; then
+            printf 'STAGE_MIGRATOR=%s\n' "$(openssl rand -hex 32)" >> .state/stack.env
+        fi
+        stack up --build --wait --wait-timeout 240 -d
         curl -fsS --retry 5 --retry-connrefused --cacert .state/res/raw/crack_stage_ca.pem https://127.0.0.1:18443/health/ready/
         echo ;;
     status) stack ps

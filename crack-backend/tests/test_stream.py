@@ -1,3 +1,4 @@
+from ipaddress import ip_network
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -116,7 +117,21 @@ async def test_tls_required_for_native_socket(people, settings):
     await direct.disconnect()
 
     settings.SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    settings.TRUSTED_PROXIES = (ip_network("10.0.0.8"),)
+    forwarded.append((b"x-forwarded-for", b"192.0.2.1"))
+    for peer, headers in [
+        ("10.0.0.9", forwarded),
+        ("10.0.0.8", forwarded[:1]),
+        ("10.0.0.8", forwarded + [forwarded[0]]),
+        ("10.0.0.8", forwarded + [(b"authorization", b"duplicate")]),
+    ]:
+        rejected = socket(root, token, extra=headers)
+        rejected.scope["client"] = (peer, 12345)
+        assert await rejected.connect() == (False, 4403)
+        await rejected.disconnect()
+
     proxy = socket(root, token, extra=forwarded)
+    proxy.scope["client"] = ("10.0.0.8", 12345)
     proxy.scope["scheme"] = "ws"
     assert (await proxy.connect())[0]
     await proxy.disconnect()

@@ -30,6 +30,7 @@ Read the [Phase 04 architecture and code review](docs/review.md) for the fixes, 
 | [API decisions](docs/contract.md) | Resource map and operation semantics |
 | [Client guide](docs/mobile.md) | REST examples, mobile session handling, live events, retry and reconnect |
 | [Verification](docs/verification.md) | What was tested, how to repeat it and remaining risks |
+| [Phase 08A](docs/hardening.md) | Enrollment policy, proxy trust, database permissions, verification and upgrade steps |
 | [Operations](docs/operations.md) | Environments, secrets, deployment, backup and monitoring |
 | accounts | Identity, credential rotation, recovery and user profiles |
 | conversations | Commands, queries, PostgreSQL invariants, history and Channels |

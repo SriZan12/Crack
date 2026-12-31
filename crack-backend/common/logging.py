@@ -12,6 +12,23 @@ from redis.exceptions import RedisError
 log = logging.getLogger("crack")
 
 
+class SafeErrorFormatter(logging.Formatter):
+    """Exclude raw paths, headers, exception text and SQL values from service logs."""
+
+    def format(self, record):
+        request = getattr(record, "request", None)
+        exception = record.exc_info and record.exc_info[0]
+        return json.dumps(
+            {
+                "event": record.name,
+                "level": record.levelname,
+                "status": getattr(record, "status_code", None),
+                "request_id": getattr(request, "crack_request_id", None),
+                "exception": exception.__name__ if exception else None,
+            }
+        )
+
+
 class RequestLog:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -22,7 +39,7 @@ class RequestLog:
 
     def __call__(self, request):
         start = time.monotonic()
-        rid = uuid.uuid4().hex
+        rid = request.crack_request_id = uuid.uuid4().hex
         size = request.META.get("CONTENT_LENGTH") or "0"
         if request.path.startswith("/api/") and (
             len(size) > 12

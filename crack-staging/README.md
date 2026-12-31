@@ -2,6 +2,12 @@
 
 This stack is for a closed rehearsal on one host. Only the TLS proxy listens on the host, at **127.0.0.1:18443**. The IP address always means the computer making the request. A phone needs an ADB reverse mapping to a computer that can reach this exact instance. There is no public signup link or off-network API.
 
+## Phase 08A upgrade
+
+Keep existing signing keys, CA and database volume. Back up the database and .state before an upgrade. For a Phase 07 installation run ./stage up first from the checkout that owns the original .state. It adds a separate migration credential and runs the role upgrade. Follow the [hardening guide](../crack-backend/docs/hardening.md) for the checks and rollback plan.
+
+The private proxy network uses 172.30.84.0/28. The edge uses .2 and the API uses .3. If this overlaps an existing network, change the subnet, both addresses and TRUSTED_PROXY_CIDRS together. The private staging stack deliberately permits signups only behind its loopback listener. Never expose this Compose file externally.
+
 ## Current private installation
 
 The staging app has its own package ID `app.crack.mobile.staging`, label **Crack Stage** and staging signing key. A staging installation leaves the original debug app, session and storage alone. The APK trusts the staging CA only within this app. Never install a CA globally or disable TLS checks. A newly initialized stack generates a different certificate and signer, so rebuild the pair of APKs for that stack.
@@ -14,7 +20,7 @@ Run commands in this folder. The current instance is initialized already.
 ./restore-check
 ~~~
 
-The status command checks the container states and certificate-verified readiness. The verification command writes three fresh test accounts and one ended conversation, then signs out all three sessions. The restore drill streams a logical dump into a new temporary database and removes that temporary copy on exit. It checks counts, sequences, triggers, positions and privilege boundaries. Run it while idle so that concurrent writes do not change the comparison. This drill does not retain an off-site backup.
+The status command checks the container states and certificate-verified readiness. The verification command writes three fresh test accounts and one ended conversation, exercises reports, hides, profile edits and credential recovery, then signs out the remaining sessions. The restore drill streams a logical dump into a new temporary database and removes that temporary copy on exit. It checks counts, sequences, triggers, positions and privilege boundaries. Run it while idle so that concurrent writes do not change the comparison. This drill does not retain an off-site backup.
 
 ## Start a fresh private instance
 

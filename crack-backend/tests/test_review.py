@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from ipaddress import ip_network
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -106,8 +107,13 @@ def test_socket_scheme_in_tls_mode(settings):
     proxy = {b"x-forwarded-proto": b"https"}
     assert not ThreadConsumer.secure_transport({"scheme": "ws"}, proxy)
     settings.SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-    assert ThreadConsumer.secure_transport({"scheme": "ws"}, proxy)
-    assert not ThreadConsumer.secure_transport({"scheme": "ws"}, {b"x-forwarded-proto": b"http"})
+    settings.TRUSTED_PROXIES = (ip_network("10.0.0.8"),)
+    assert not ThreadConsumer.secure_transport({"scheme": "ws"}, proxy)
+    scope = {"scheme": "ws", "client": ("10.0.0.8", 5000)}
+    proxy[b"x-forwarded-for"] = b"192.0.2.10"
+    assert ThreadConsumer.secure_transport(scope, proxy)
+    proxy[b"x-forwarded-proto"] = b"http"
+    assert not ThreadConsumer.secure_transport(scope, proxy)
 
 
 @pytest.mark.django_db(transaction=True)
