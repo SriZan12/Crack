@@ -1,60 +1,43 @@
-package app.crack
+package app.crack.domain
 
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
-@Serializable
 data class Member(val id: Long, val username: String, val avatar: String)
 
-@Serializable
-data class Session(
-    val user: Member, val access: String, val refresh: String,
-    @SerialName("recovery_code") val recoveryCode: String? = null
-) {
-    override fun toString() = "Session(redacted)"
-}
-
-@Serializable
 data class Crack(
     val id: Long, val author: Member, val body: String, val revision: Long,
-    @SerialName("direct_count") val directCount: Int,
-    @SerialName("total_count") val totalCount: Int,
-    @SerialName("ended_at") val endedAt: String? = null
+    val directCount: Int,
+    val totalCount: Int,
+    val endedAt: String? = null
 ) {
     val closed get() = endedAt != null
     val replies get() = totalCount - directCount
 }
 
-@Serializable
 data class Dish(
-    val id: Long, @SerialName("crack_id") val crackId: Long,
-    @SerialName("parent_id") val parentId: Long?, val author: Member?,
+    val id: Long, val crackId: Long,
+    val parentId: Long?, val author: Member?,
     val body: String?, val hidden: Boolean, val position: Long,
-    @SerialName("child_count") val childCount: Int
+    val childCount: Int
 )
 
-@Serializable
 data class Receipt(
-    val id: Long, @SerialName("crack_id") val crackId: Long?,
-    @SerialName("dish_id") val dishId: Long?
+    val id: Long, val crackId: Long?,
+    val dishId: Long?
 )
 
-@Serializable
 data class Page<T>(
     val results: List<T>,
-    @SerialName("next_before") val before: Long? = null,
-    @SerialName("next_after") val after: Long? = null,
-    // Absent on older servers. An empty array explicitly means no visible previews.
+    val before: Long? = null,
+    val after: Long? = null,
     val previews: List<Dish>? = null
 )
 
-@Serializable
 data class Event(
     val type: String, val position: Long = 0,
-    @SerialName("dish_id") val dishId: Long? = null,
-    @SerialName("parent_id") val parentId: Long? = null,
+    val dishId: Long? = null,
+    val parentId: Long? = null,
     val revision: Long = 0
 )
 

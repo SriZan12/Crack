@@ -1,5 +1,6 @@
 package app.crack
 
+import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
@@ -9,24 +10,34 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.AndroidViewModel
+import app.crack.presentation.*
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** Retain the graph across configuration changes without keeping a reference to the Activity. */
+internal class AndroidClient(application: Application) : AndroidViewModel(application) {
+    private val graph = AppGraph(BuildConfig.ORIGIN, DeviceStore(application))
+    val model get() = graph.app
+    override fun onCleared() = graph.close()
+}
+
 class MainActivity : ComponentActivity() {
+    private val client by viewModels<AndroidClient>()
     private val active = mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val store = DeviceStore(applicationContext)
         setContent {
-            ClientRoot(BuildConfig.ORIGIN,store,active.value) { state ->
-                BackHandler(enabled = state.screen !in setOf(Screen.Home, Screen.Welcome, Screen.Starting) ||
-                    state.options != null || state.draft != null) {
-                    if (state.screen == Screen.Code) moveTaskToBack(true) else state.back()
+            ClientRoot(client.model, active.value) { state, dispatch ->
+                BackHandler(enabled = state.nav.screen !in setOf(Screen.Home, Screen.Welcome, Screen.Starting) ||
+                    state.moderation.options != null || state.composer.draft != null) {
+                    if (state.nav.screen == Screen.Code) moveTaskToBack(true) else dispatch(AppAction.Back)
                 }
             }
         }

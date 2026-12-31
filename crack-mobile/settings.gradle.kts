@@ -25,4 +25,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Crack"
-include(":composeApp")
+include(":domain", ":data", ":presentation", ":composeApp")

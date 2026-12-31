@@ -1,13 +1,8 @@
-package app.crack
+package app.crack.domain
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
-import kotlinx.coroutines.*
-import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
-class ClientTest {
+class DiscussionTest {
     private val alex = Member(1, "alex", "lime")
     private val root = Crack(22,alex,"Opening",1,0,0)
     private fun line(id: Long, parent: Long? = null) =
@@ -52,43 +47,5 @@ class ClientTest {
         val d = Discussion(root).merge(redacted).merge(line(2,1)).copy(expanded=setOf(1L))
         assertEquals(2,d.rows().size)
         assertNull((d.rows()[0] as ThreadRow.Line).dish.author)
-    }
-
-    @Test fun credentialStorageExcludesOneTimeCodeAndRefreshIsSerialized() = runTest {
-        val storage = MemoryStore()
-        var rotated = 0
-        val member = """{"id":8000000001,"username":"nina","avatar":"heart"}"""
-        val engine = MockEngine { request ->
-            when (request.url.encodedPath) {
-                "/api/v1/auth/register/" -> respond(
-                    """{"user":$member,"access":"old","refresh":"old-pair","recovery_code":"one-off"}""")
-                "/api/v1/auth/refresh/" -> {
-                    rotated++
-                    respond("""{"user":$member,"access":"fresh","refresh":"new-pair"}""")
-                }
-                "/api/v1/me/" -> if (request.headers[HttpHeaders.Authorization] == "Bearer fresh")
-                    respond(member) else respond("""{"code":"expired","detail":"Expired"}""", HttpStatusCode.Unauthorized)
-                "/api/v1/auth/logout/" -> respond("",HttpStatusCode.NoContent)
-                else -> error("unexpected request")
-            }
-        }
-        val api = CrackApi("https://example.invalid",storage,HttpClient(engine))
-        try {
-            assertEquals("one-off",api.authenticate("register","nina","test password","heart"))
-            assertFalse(storage.read()!!.contains("one-off"))
-            val users = List(6) { async { api.me() } }.awaitAll()
-            assertTrue(users.all { it.id == 8000000001L })
-            assertEquals(1,rotated)
-            assertFalse(storage.read()!!.contains("old-pair"))
-            api.logout()
-            assertNull(storage.read())
-        } finally { api.close() }
-    }
-
-    @Test fun noRemotePlaintextOrigin() {
-        val http = HttpClient(MockEngine { error("No network call expected") })
-        try {
-            assertFailsWith<IllegalArgumentException> { CrackApi("http://example.org",MemoryStore(),http) }
-        } finally { http.close() }
     }
 }
