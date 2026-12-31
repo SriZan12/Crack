@@ -40,8 +40,8 @@ Except for register, login, recover and refresh, send **Authorization** with the
 
 | Method and path | Input | Success |
 |---|---|---|
-| GET discover/?limit=2&exclude=8&exclude=9 | Up to 100 recent IDs | 200 results array, open and visible only |
-| GET cracks/?status=open | open, ended or all | 200 root page |
+| GET discover/?limit=11&exclude=8&exclude=9 | Up to 100 recent IDs | 200 open and visible results with previews |
+| GET cracks/?status=open | open, ended or all | 200 root page with previews |
 | GET me/cracks/?status=ended | Same filters, own posts | 200 root page |
 | POST cracks/ | {"body":"My cooking brings the whole building together."} | 201 root |
 | GET cracks/42/ | No body | 200 root |
@@ -49,7 +49,9 @@ Except for register, login, recover and refresh, send **Authorization** with the
 
 For creation of a Crack or Dish generate a UUID **Idempotency-Key** header before sending. Save the key and payload with the pending draft. A retry with the same key, author, resource type and payload returns 200 with the existing resource. A different payload with the same key yields 409 key_reused. A failed transaction leaves the key free. If a response times out, reuse the key. The server trims outer whitespace and rejects empty text or text over 500 characters.
 
-A root page looks like this.
+Discovery and public history return a `previews` array alongside `results`. Match by `crack_id`, independent of array order. Each root has at most one preview, its newest visible direct Dish. A root with no visible direct Dish has no entry. Hidden roots and hidden Dishes are excluded for the requesting user. The personal history endpoint and individual root responses are unchanged.
+
+The public history response below includes one such preview.
 
 ~~~json
 {
@@ -62,6 +64,13 @@ A root page looks like this.
     "direct_count":3,
     "total_count":7,
     "revision":8
+  }],
+  "previews": [{
+    "id":91, "crack_id":42, "parent_id":null,
+    "author":{"id":8,"username":"james","avatar":"peach"},
+    "body":"In pajamas, in the parking lot.",
+    "created_at":"2026-01-01T12:06:16Z",
+    "position":6, "child_count":1, "hidden":false
   }],
   "next_before":42
 }

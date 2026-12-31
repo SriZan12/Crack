@@ -16,7 +16,7 @@ curl -fsS http://127.0.0.1:8000/health/ready/
 - [Swagger UI](http://127.0.0.1:8000/api/docs/) uses local static assets. Register a user under Identity, save the recovery code and put the access token in Authorize. Open Conversations and call GET discover.
 - [OpenAPI](http://127.0.0.1:8000/api/schema/) is also checked into [docs/openapi.yaml](docs/openapi.yaml).
 - [Django admin](http://127.0.0.1:8000/admin/) provides staff report review. Create a local administrator with **docker compose exec api python manage.py createsuperuser**.
-- The demo command is optional, repeatable and restricted to debug mode. It creates three sample authors with unusable passwords, two open Cracks and one ended conversation. Sign up separately to post or reply.
+- The optional debug-only demo command creates five sample authors with unusable passwords, eight open Cracks and one ended conversation on a fresh database. Run it again to add the new Comic Strip examples to an existing demo without duplicating posts. Sign up separately to post or reply.
 
 The HTTP and WebSocket server runs on port 8000. PostgreSQL and Redis bind only on loopback ports 55432 and 56379. Compose runs migrations before serving. Stop with **docker compose down**. The named volume retains content. The PostgreSQL password initializes the volume only on its first start.
 

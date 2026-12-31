@@ -53,10 +53,6 @@ class Root(serializers.ModelSerializer):
         ]
 
 
-class DiscoverResult(serializers.Serializer):
-    results = Root(many=True)
-
-
 class Line(serializers.ModelSerializer):
     hidden = serializers.BooleanField(default=False)
     crack_id = serializers.IntegerField()
@@ -83,6 +79,15 @@ class Line(serializers.ModelSerializer):
         if data["hidden"]:
             data.update(author=None, body=None)
         return data
+
+
+class DiscoverResult(serializers.Serializer):
+    results = Root(many=True)
+    previews = Line(many=True)
+
+
+class FeedPage(DiscoverResult):
+    next_before = serializers.IntegerField(allow_null=True)
 
 
 class Change(serializers.Serializer):

@@ -46,11 +46,28 @@ class RenderTest {
             state.screen = Screen.Welcome
             render("welcome")
             state.user = nina
-            state.feed = listOf(cooking,chat)
-            state.faces = mapOf(1L to listOf("peach","lilac"),2L to listOf("lime","lilac"))
+            val ivy = Member(5,"ivy","sky")
+            val zoe = Member(6,"zoe","heart")
+            fun comic(id: Long, author: Member, joke: String, guest: Member, body: String, count: Int) {
+                state.feed += Crack(id, author, joke, count + 1L, count, count)
+                state.previews += id to Dish(id, id, null, guest, body, false, count + 1L, 0)
+            }
+            comic(3, alex, "My houseplants started a support group.", james, "They meet at the sink.", 2)
+            comic(4, sarah, "I run marathons. Mostly on Netflix.", ivy, "Your remote deserves a medal.", 3)
+            comic(1, zoe, cooking.body, james, "In the parking lot. In pajamas.", 2)
+            comic(5, ivy, "My salary loves to travel.", sarah, "First stop, your landlord.", 3)
+            comic(6, james, "I have a beach body.", zoe, "Which beach lost it?", 1)
+            state.feed += chat.copy(directCount = 0, totalCount = 0, revision = 1)
+            comic(7, alex, "Is this joke long enough? ".repeat(19), james, "Probably. ".repeat(50), 1234)
             state.hasMore = true
             state.screen = Screen.Home
             render("home")
+            render("home-360",360,720)
+            render("home-390",390,772)
+            state.toggleDishes()
+            state.reveal(state.previews.getValue(3L))
+            render("home-reveal",390,772)
+            state.toggleDishes()
             render("home-small",320,720)
             render("home-dark",dark=true)
             render("home-large-text",320,720,scale=1.35f)
@@ -58,6 +75,8 @@ class RenderTest {
             render("home-tablet",800,1024,dark=true)
             state.screen = Screen.Thread
             state.discussion = Discussion(cooking,lines.associateBy { it.id },setOf(2L,3L))
+            render("thread-phone")
+            render("thread-dark",dark=true)
             render("thread",height=1170)
             render("thread-small",width=320,height=1320)
             render("thread-large-text",320,1620,dark=true,scale=1.35f)
@@ -71,6 +90,7 @@ class RenderTest {
             render("ended")
             state.screen = Screen.Mine
             state.mineFilter = Filter.Ended
+            state.previews = emptyMap()
             state.feed = listOf(done)
             state.hasMore = false
             render("mine")
@@ -81,6 +101,11 @@ class RenderTest {
             state.discussion = state.discussion!!.copy(root=cooking)
             state.draft = Draft(1,2,"And you still came down with a plate.")
             render("reply")
+            render("reply-short",width=320,height=290)
+            render("reply-dark",dark=true)
+            state.confirmDiscard=true
+            render("discard")
+            state.confirmDiscard=false
             state.user = nina
             state.discussion = state.discussion!!.copy(root=done)
             state.draft = Draft(1,2,"Someone had to save the leftovers.",closed=true)

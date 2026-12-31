@@ -215,6 +215,35 @@ def test_limits_and_idempotency_scope(members):
     post(b, path, {"body": "changed"}, key, 409)
 
 
+def test_home_previews_respect_visibility_paging_and_reply_depth(
+    members, people, django_assert_num_queries
+):
+    a, b, reader = members
+    roots = [post(a, "cracks/", {"body": str(i)})["id"] for i in range(6)]
+    for pk in roots:
+        post(b, f"cracks/{pk}/dishes/", {"body": f"Visible {pk}"})
+    pk = roots[-1]
+    path = f"cracks/{pk}/dishes/"
+    newer = post(b, path, {"body": "Hidden from reader"})
+    post(a, path, {"body": "Nested", "parent_id": newer["id"]})
+    post(reader, "hidden/", {"dish_id": newer["id"]})
+    post(reader, "hidden/", {"crack_id": roots[0]})
+
+    with django_assert_num_queries(1):
+        rows = list(queries.previews(people[2], roots))
+        assert all(row.author.username == "james" for row in rows)
+    assert {row.body for row in rows} == {f"Visible {i}" for i in roots[1:]}
+    sample = get(reader, "discover/?limit=10")
+    assert {d["crack_id"] for d in sample["previews"]} == set(roots[1:])
+    page = get(reader, "cracks/?status=all&limit=1")
+    assert [d["body"] for d in page["previews"]] == [f"Visible {pk}"]
+    assert get(a, "cracks/?limit=1")["previews"][0]["id"] == newer["id"]
+    post(reader, "hidden/", {"dish_id": page["previews"][0]["id"]})
+    assert get(reader, "cracks/?limit=1")["previews"] == []
+    post(a, f"cracks/{pk}/end/", status=200)
+    assert get(b, "cracks/?status=ended")["previews"][0]["id"] == newer["id"]
+
+
 def test_seed_is_repeatable(settings):
     from django.core.management import call_command
     from django.core.management.base import CommandError
@@ -227,4 +256,4 @@ def test_seed_is_repeatable(settings):
     settings.DEBUG = True
     call_command("seed_demo")
     call_command("seed_demo")
-    assert Crack.objects.filter(ended_at=None).count() == 2 and Dish.objects.count() == 5
+    assert Crack.objects.filter(ended_at=None).count() == 8 and Dish.objects.count() == 11

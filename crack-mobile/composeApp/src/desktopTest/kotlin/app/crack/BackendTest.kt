@@ -24,7 +24,7 @@ class BackendTest {
                     val start = Draft(text="My cooking brings the whole building together.")
                     val root = a.publish(start)
                     assertEquals(root,a.publish(start))
-                    assertTrue(b.random(emptyList()).any { it.id==root.id } ||
+                    assertTrue(b.random(emptyList()).results.any { it.id==root.id } ||
                         b.history(false,"open").results.any { it.id==root.id })
                     val ready = List(3) { CompletableDeferred<Unit>() }
                     val watches = clients.mapIndexed { index, api ->
@@ -50,7 +50,12 @@ class BackendTest {
                     val hidden = b.flag(Target(dish=sarah.id))
                     assertNull(b.dish(sarah.id).body)
                     assertNotNull(c.dish(sarah.id).body)
+                    suspend fun previewId(client: CrackApi) = client.history(false, "open")
+                        .previews?.singleOrNull { it.crackId == root.id }?.id
+                    assertEquals(james.id, previewId(b))
+                    assertEquals(sarah.id, previewId(c))
                     b.restore(hidden.id)
+                    assertEquals(sarah.id, previewId(b))
                     assertNotNull(b.dish(sarah.id).author)
                     val done = a.end(root.id)
                     assertEquals(5,done.totalCount)
@@ -66,7 +71,7 @@ class BackendTest {
                     }.code)
                     assertEquals(james.id,b.answer(first).id)
                     assertTrue(a.history(true,"ended").results.any { it.id==root.id })
-                    assertTrue(b.random(emptyList()).none { it.id==root.id })
+                    assertTrue(b.random(emptyList()).results.none { it.id==root.id })
                     assertEquals(7,c.events(root.id,0).results.size)
                     clients.forEach { it.logout() }
                 } finally { clients.forEach { it.close() } }
