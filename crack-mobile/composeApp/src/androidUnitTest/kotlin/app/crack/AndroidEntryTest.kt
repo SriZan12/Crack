@@ -1,7 +1,11 @@
 package app.crack
 
+import app.crack.domain.*
+import app.crack.presentation.*
+
 import android.content.ContentProvider
 import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import kotlinx.coroutines.CoroutineScope
@@ -38,20 +42,20 @@ class AndroidEntryTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun comicStripRevealsOneDishWithoutExposingTheOthers() {
         val scope = CoroutineScope(Dispatchers.Main)
-        val state = CrackState(CrackApi("http://127.0.0.1:8000", MemoryStore()), scope)
+        val api = testBackend()
         val host = Member(1, "alex", "lime")
         val comic = Member(2, "sarah", "lilac")
-        state.user = Member(3, "me", "heart")
-        state.screen = Screen.Home
-        state.feed = (1L..8L).map { Crack(it, host, "I run marathons. Mostly on Netflix. $it", 2, 1, 1) }
-        state.previews = state.feed.associate { it.id to
+        val user = Member(3, "me", "heart")
+        val feed = (1L..8L).map { Crack(it, host, "I run marathons. Mostly on Netflix. $it", 2, 1, 1) }
+        val previews = feed.associate { it.id to
             Dish(it.id, it.id, null, comic, "Your remote deserves medal ${it.id}.", false, 2, 0) }
+        val state = testModel(api, scope, user, Screen.Home, feed, previews)
         try {
             with(compose) {
-                runOnUiThread { activity.setContent { CrackApp(state) } }
-                onNodeWithText(state.feed[4].body).assertIsDisplayed()
+                runOnUiThread { activity.setContent { CrackApp(state.collectUiState(), state::dispatch) } }
+                onNodeWithText(state.home.state.value.feed[4].body).assertIsDisplayed()
                 onNodeWithText("Your remote deserves medal 5.").assertIsDisplayed()
-                val fifth = onNodeWithText(state.feed[4].body).fetchSemanticsNode().boundsInRoot
+                val fifth = onNodeWithText(state.home.state.value.feed[4].body).fetchSemanticsNode().boundsInRoot
                 val dock = onNodeWithText("New crack").fetchSemanticsNode().boundsInRoot
                 check(fifth.bottom < dock.top) { "Fifth strip overlaps the dock" }
                 onNodeWithText("Hide Dishes").performClick()
@@ -64,7 +68,17 @@ class AndroidEntryTest {
                 onNodeWithContentDescription("Your account").performClick()
                 onNodeWithText("Sign out").assertExists()
             }
-        } finally { scope.cancel(); state.api.close() }
+        } finally { scope.cancel(); api.close() }
+    }
+
+    @Test fun configurationChangeRetainsTheSameFeatureGraph() {
+        with(compose) {
+            onNodeWithText("Grab the mic").assertIsDisplayed()
+            val model = runOnIdle { ViewModelProvider(activity)[AndroidClient::class.java].model }
+            activityRule.scenario.recreate()
+            onNodeWithText("Grab the mic").assertIsDisplayed()
+            runOnIdle { check(model === ViewModelProvider(activity)[AndroidClient::class.java].model) }
+        }
     }
 
     @Test fun registrationRequiresCredentialsAndResetsOnRecreation() {

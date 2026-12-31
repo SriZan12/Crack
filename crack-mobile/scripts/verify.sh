@@ -23,5 +23,5 @@ cleanup() {
 }
 trap cleanup EXIT
 stack up --build --wait -d
-./gradlew :composeApp:desktopTest --rerun
+./gradlew :domain:desktopTest :data:desktopTest :presentation:desktopTest :composeApp:desktopTest --rerun
 python3 scripts/timings.py "$CRACK_QA_TIMINGS"

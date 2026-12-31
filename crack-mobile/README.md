@@ -4,7 +4,7 @@ See the [Phase 07 staging guide](../crack-staging/README.md) for the isolated HT
 
 One joke, many Dishes, one shared ending. The Android and iOS hosts share Compose screens and Kotlin networking with a JVM desktop development client. Use the [build prompt](PHASE-05.md) for scope and the [Phase 06 QA report](QA-report.md) for current test coverage and release gaps. The [Phase 05 baseline](VERIFICATION.md) is preserved for comparison.
 
-See the [design review and screen comparisons](docs/conversation-design.md) for the discovery, Dish back and writing interactions.
+See the [mobile architecture guide](docs/architecture.md) for module boundaries, feature ownership and testing. See the [design review and screen comparisons](docs/conversation-design.md) for the discovery, Dish back and writing interactions.
 
 ## Start the API
 
@@ -48,7 +48,7 @@ Use a graphical session. The default server is http://127.0.0.1:8000. Set the CR
 ## Verification
 
 ~~~sh
-./gradlew :composeApp:desktopTest
+./gradlew :domain:desktopTest :data:desktopTest :presentation:desktopTest :composeApp:desktopTest
 CRACK_SCREENSHOTS="$PWD/build/screens" ./gradlew :composeApp:desktopTest --tests '*RenderTest*' --rerun-tasks
 ~~~
 
@@ -63,6 +63,7 @@ CRACK_TEST_ORIGIN=http://127.0.0.1:18051 ./gradlew :composeApp:desktopTest --tes
 ### Android host checks
 
 ~~~sh
+./gradlew :domain:testDebugUnitTest :data:testDebugUnitTest :presentation:testDebugUnitTest
 ./gradlew :composeApp:testDebugUnitTest :composeApp:lintDebug :composeApp:assembleDebug
 ~~~
 
@@ -70,19 +71,13 @@ Android unit tests use Robolectric with Android 15. The first run needs access t
 
 ## Project map
 
-| Path under composeApp/src | Responsibility |
+| Module | Responsibility |
 |---|---|
-| commonMain/kotlin/app/crack/Models.kt | Serialized IDs, nullable redactions, immutable drafts and iterative tree traversal |
-| commonMain/kotlin/app/crack/Client.kt | Ktor REST calls, serialized credential refresh, authenticated WebSocket and paged replay |
-| commonMain/kotlin/app/crack/State.kt | Navigation, visibility, open and ended state, posting and recovery after disconnect |
-| commonMain/kotlin/app/crack/App.kt | Sign-in, signup, account recovery, navigation and safety controls |
-| commonMain/kotlin/app/crack/Discover.kt | Discovery, history, Shuffle and Hide Dishes |
-| commonMain/kotlin/app/crack/ComicStrip.kt | Home panels, single-Dish reveal and direct reply targets |
-| commonMain/kotlin/app/crack/Thread.kt | Thread, branch expansion, reply gestures and activity cues |
-| commonMain/kotlin/app/crack/Composer.kt | Inline replies, new jokes and recoverable unsent text |
-| commonMain/kotlin/app/crack/Style.kt | Theme, actions, icons and artwork resources |
-| androidMain, iosMain, desktopMain | Platform hosts and lifecycle. The native iOS host and Keychain implementation are under iosApp |
-| commonTest, desktopTest, androidUnitTest | Local logic, opt-in server integration, headless Compose touch and rendering tests, Android activity tests |
+| `:domain` | Plain Kotlin models, business rules, use cases, conversation sync and repository contracts |
+| `:data` | Ktor HTTP and WebSocket transports, DTO mapping, session refresh and repository implementations |
+| `:presentation` | AndroidX ViewModels, actions, read-only UI state and screen transitions shared across platforms |
+| `:composeApp` | Compose feature screens, theme, Koin wiring, credential adapters, platform hosts and integration tests |
+| `iosApp/` | Native Xcode host and Keychain implementation |
 
 ## Deployment boundaries
 

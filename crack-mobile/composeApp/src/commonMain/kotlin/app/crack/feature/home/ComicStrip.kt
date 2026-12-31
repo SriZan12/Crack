@@ -1,4 +1,4 @@
-package app.crack
+package app.crack.feature.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -19,17 +19,20 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import app.crack.*
+import app.crack.domain.*
+import app.crack.presentation.*
 
 private val stripShape = RoundedCornerShape(17.dp, 17.dp, 17.dp, 5.dp)
 
 @Composable
-internal fun ComicStrip(s: CrackState, root: Crack) {
+internal fun ComicStrip(home: HomeUiState, user: Member?, busy: Boolean, dispatch: Dispatch, root: Crack) {
     val p = paint
     val color = p.bubble(root.author.avatar, true)
-    val dish = s.previews[root.id]?.takeIf { it.canPreview(root.id) }
+    val dish = home.previews[root.id]?.takeIf { it.canPreview(root.id) }
     val small = compact.current
     val frame = Modifier.fillMaxWidth().printed(stripShape, p.stroke, 1.4.dp, 2.dp).background(p.surface)
-    val setup = Modifier.pressFeedback(!s.busy, "Read conversation") { s.open(root) }
+    val setup = Modifier.pressFeedback(!busy, "Read conversation") { dispatch(ConversationAction.Open(root)) }
 
     // Give larger type the entire line instead of squeezing two columns together.
     if (LocalDensity.current.fontScale > 1.2f) {
@@ -37,7 +40,7 @@ internal fun ComicStrip(s: CrackState, root: Crack) {
             Panel(root.author, root.body, Modifier.fillMaxWidth().background(color).then(setup),
                 ended = root.closed)
             HorizontalDivider(color = p.stroke)
-            Comeback(s, root, dish, Modifier.fillMaxWidth().heightIn(min = 62.dp))
+            Comeback(home, user, busy, dispatch, root, dish, Modifier.fillMaxWidth().heightIn(min = 62.dp))
         }
     } else {
         Box(frame.drawBehind {
@@ -58,7 +61,7 @@ internal fun ComicStrip(s: CrackState, root: Crack) {
                 .height(IntrinsicSize.Min)) {
                 val half = Modifier.weight(1f).fillMaxHeight()
                 Panel(root.author, root.body, half.then(setup), ended = root.closed)
-                Comeback(s, root, dish, half)
+                Comeback(home, user, busy, dispatch, root, dish, half)
             }
             Flash(Modifier.align(Alignment.Center))
         }
@@ -103,10 +106,10 @@ private fun Panel(author: Member, body: String, modifier: Modifier, dishes: Int?
 }
 
 @Composable
-private fun Comeback(s: CrackState, root: Crack, dish: Dish?, modifier: Modifier) {
+private fun Comeback(home: HomeUiState, user: Member?, busy: Boolean, dispatch: Dispatch, root: Crack, dish: Dish?, modifier: Modifier) {
     val p = paint
-    val masked = dish != null && s.masked(dish)
-    val first = root.directCount == 0 && !root.closed && root.author.id != s.user?.id
+    val masked = dish != null && home.masked(dish)
+    val first = root.directCount == 0 && !root.closed && root.author.id != user?.id
     val action = when {
         masked -> "Reveal Dish on @${root.author.username}’s Crack"
         root.closed -> "Read conversation"
@@ -115,15 +118,17 @@ private fun Comeback(s: CrackState, root: Crack, dish: Dish?, modifier: Modifier
         root.directCount == 0 -> "Waiting for Dishes"
         else -> "View Dishes"
     }
-    val target = modifier.pressFeedback(!s.busy, action) {
+    val target = modifier.pressFeedback(!busy, action) {
         when {
-            masked -> s.reveal(checkNotNull(dish))
-            root.closed -> s.open(root)
-            dish != null -> s.open(root, replyTo = dish.id)
-            else -> s.open(root, write = first)
+            masked -> dispatch(HomeAction.Reveal(checkNotNull(dish)))
+            root.closed -> dispatch(ConversationAction.Open(root))
+            dish != null -> dispatch(ConversationAction.Open(root, replyTo = dish.id))
+            else -> dispatch(ConversationAction.Open(root, write = first))
         }
     }
     // Remove the line from both the display and the accessibility tree while covered.
+    val author = dish?.author
+    val body = dish?.body
     val progress = remember(dish?.id) { Animatable(if (masked) 0f else 1f) }
     LaunchedEffect(masked) {
         if (masked) progress.snapTo(0f) else if (progress.value < 1f) progress.animateTo(1f, tween(200))
@@ -138,8 +143,8 @@ private fun Comeback(s: CrackState, root: Crack, dish: Dish?, modifier: Modifier
                 Label("Reveal", 14, p.focus)
             }
         }
-        dish?.author != null && dish.body != null -> {
-            Panel(dish.author, dish.body, target.graphicsLayer {
+        author != null && body != null -> {
+            Panel(author, body, target.graphicsLayer {
                 alpha = progress.value
                 translationY = (1 - progress.value) * 6.dp.toPx()
             }, dishes = root.directCount)

@@ -1,4 +1,4 @@
-package app.crack
+package app.crack.feature.conversation
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,17 +16,25 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
+import app.crack.*
+import app.crack.domain.*
+import app.crack.domain.Target
+import app.crack.feature.composer.ThreadDock
+import app.crack.presentation.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun Conversation(s: CrackState, scroll: LazyListState) {
-    val d = s.discussion ?: return
+internal fun Conversation(
+    nav: NavigationState, thread: ConversationUiState, user: Member?, draft: Draft?,
+    dispatch: Dispatch, scroll: LazyListState
+) {
+    val d = thread.discussion ?: return
     val rows = remember(d) { d.rows() }
     val scope = rememberCoroutineScope()
     var highlighted by remember { mutableStateOf<Long?>(null) }
@@ -42,38 +50,38 @@ internal fun Conversation(s: CrackState, scroll: LazyListState) {
     LaunchedEffect(highlighted) {
         if (highlighted != null) { delay(1600); highlighted = null }
     }
-    LaunchedEffect(s.focusDish, rows.size) {
-        val target = s.focusDish ?: return@LaunchedEffect
+    LaunchedEffect(thread.focusDish, rows.size) {
+        val target = thread.focusDish ?: return@LaunchedEffect
         val index = indexOf(target)
         if (index >= 0) {
             scroll.scrollToItem(index + 2)
             highlighted = target
-            s.focusDish = null
+            dispatch(ConversationAction.Focused(target))
         }
     }
-    val arrival = s.activityDish
+    val arrival = thread.activityDish
     // Keep the reader anchored. A new post becomes seen once it is in view.
-    LaunchedEffect(arrival, rows, s.draft != null) {
-        if (arrival == null || s.draft != null) return@LaunchedEffect
+    LaunchedEffect(arrival, rows, draft != null) {
+        if (arrival == null || draft != null) return@LaunchedEffect
         if (indexOf(arrival) >= 0) {
             snapshotFlow { scroll.layoutInfo.visibleItemsInfo.any { it.key == "dish$arrival" } }.first { it }
             highlighted = arrival
         }
-        if (s.activityDish == arrival) s.activityDish = null
+        dispatch(ConversationAction.Seen(arrival))
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val short = maxHeight < 330.dp
-        val composing = s.draft != null
+        val composing = draft != null
         Column(Modifier.fillMaxSize()) {
             if (!short || !composing) {
-                Header(s, "Crack", account = !composing)
-                if (s.offline && !d.root.closed) Label("Reconnecting…", 13, paint.focus,
+                Header(nav, dispatch, user.takeUnless { composing }, title = "Crack")
+                if (thread.offline && !d.root.closed) Label("Reconnecting…", 13, paint.focus,
                     modifier = Modifier.padding(horizontal = inset).semantics { liveRegion = LiveRegionMode.Polite })
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(Modifier.fillMaxSize(), state = scroll,
                     contentPadding = PaddingValues(start = inset, end = inset, top = 5.dp, bottom = 20.dp)) {
-                    item(key = "root") { Joke(s, d.root, true) }
+                    item(key = "root") { Joke(nav, user, dispatch, d.root, thread = true, composing = composing) }
                     item(key = "heading") {
                         Row(Modifier.padding(top = 22.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -86,7 +94,7 @@ internal fun Conversation(s: CrackState, scroll: LazyListState) {
                         }
                         if (rows.isEmpty()) Empty("No Dishes yet", when {
                             d.root.closed -> "The creator ended this conversation."
-                            s.user?.id == d.root.author.id -> "When a Dish lands, you can reply to it."
+                            user?.id == d.root.author.id -> "When a Dish lands, you can reply to it."
                             else -> "Get the first word in."
                         })
                     }
@@ -95,8 +103,8 @@ internal fun Conversation(s: CrackState, scroll: LazyListState) {
                     }) { row ->
                         when (row) {
                             is ThreadRow.More -> Action(if (row.parent == null) "More Dishes" else "More replies",
-                                Mark.Down, paint.focus) { s.loadPage(row.parent, row.before) }
-                            is ThreadRow.Line -> Bubble(s, d, row, highlighted == row.dish.id) {
+                                Mark.Down, paint.focus) { dispatch(ConversationAction.LoadPage(row.parent, row.before)) }
+                            is ThreadRow.Line -> Bubble(nav, user, draft, dispatch, d, row, highlighted == row.dish.id) {
                                 row.dish.parentId?.let(::jump)
                             }
                         }
@@ -110,13 +118,16 @@ internal fun Conversation(s: CrackState, scroll: LazyListState) {
                     }
                 }
             }
-            ThreadDock(s, d, short)
+            ThreadDock(draft, user, nav.busy, dispatch, d, short)
         }
     }
 }
 
 @Composable
-private fun Bubble(s: CrackState, d: Discussion, row: ThreadRow.Line, highlight: Boolean, jump: () -> Unit) {
+private fun Bubble(
+    nav: NavigationState, user: Member?, draft: Draft?, dispatch: Dispatch,
+    d: Discussion, row: ThreadRow.Line, highlight: Boolean, jump: () -> Unit
+) {
     val line = row.dish
     val p = paint
     val small = compact.current
@@ -126,7 +137,7 @@ private fun Bubble(s: CrackState, d: Discussion, row: ThreadRow.Line, highlight:
     val parent = line.parentId?.let { d.lines[it] }
     val expanded = line.id in d.expanded
     val canReply = !d.root.closed && !line.hidden && author != null
-    val selected = s.draft?.parent == line.id
+    val selected = draft?.parent == line.id
     val surface by animateColorAsState(if (selected || highlight) p.tint else Color.Transparent, tween(160))
     val density = LocalDensity.current
     val wideText = density.fontScale > 1.15f
@@ -158,11 +169,11 @@ private fun Bubble(s: CrackState, d: Discussion, row: ThreadRow.Line, highlight:
             Glyph(Mark.Reply, if (distance >= threshold) p.onAccent else p.focus)
         }
         Column(Modifier.fillMaxWidth().graphicsLayer { translationX = slide }
-            .draggable(drag, Orientation.Horizontal, enabled = canReply && !s.busy && s.draft == null,
+            .draggable(drag, Orientation.Horizontal, enabled = canReply && !nav.busy && draft == null,
                 onDragStopped = {
                     val reply = distance >= threshold
                     distance = 0f
-                    if (reply) s.write(d.root.id, line.id)
+                    if (reply) dispatch(ComposerAction.Write(d.root.id, line.id))
                 })
             .background(surface, RoundedCornerShape(16.dp)).padding(top = 6.dp)) {
             if (line.hidden || author == null) {
@@ -180,8 +191,8 @@ private fun Bubble(s: CrackState, d: Discussion, row: ThreadRow.Line, highlight:
                                 Modifier.background(p.tint, CircleShape).padding(horizontal = 7.dp, vertical = 3.dp))
                         }
                     }
-                    if (s.user?.id != author.id && s.draft == null) Tap("Dish options", Mark.More) {
-                        if (!s.busy) { s.dismiss(); s.options = Target(dish = line.id) }
+                    if (user?.id != author.id && draft == null) Tap("Dish options", Mark.More) {
+                        dispatch(ModerationAction.Options(Target(dish = line.id)))
                     }
                 }
                 if (parent != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -190,19 +201,19 @@ private fun Bubble(s: CrackState, d: Discussion, row: ThreadRow.Line, highlight:
                     Glyph(Mark.Reply, p.muted, 14)
                     Gap(6)
                     val quote = if (parent.hidden || parent.author == null) "Hidden Dish"
-                        else "@${parent.author.username}  ·  ${parent.body.orEmpty()}"
+                        else "@${parent.author?.username}  ·  ${parent.body.orEmpty()}"
                     Label(quote, 13, p.muted, 550, lines = 1)
                 }
                 Label(line.body.orEmpty(), 18, weight = 580, modifier = Modifier.padding(top = 3.dp, bottom = 6.dp))
             }
             @Composable fun Reply() {
-                if (s.draft == null) Action("Dish back", Mark.Reply, p.focus, size = 14) {
-                    s.write(d.root.id, line.id)
+                if (draft == null) Action("Dish back", Mark.Reply, p.focus, size = 14) {
+                    dispatch(ComposerAction.Write(d.root.id, line.id))
                 }
             }
             @Composable fun Children() {
                 Action(if (expanded) "Hide replies" else count(line.childCount, "reply", "replies"),
-                    if (expanded) Mark.Up else Mark.Down, p.muted, size = 13) { s.expand(line.id) }
+                    if (expanded) Mark.Up else Mark.Down, p.muted, size = 13) { dispatch(ConversationAction.Expand(line.id)) }
             }
             if (canReply && hasChildren && (wideText || small && row.depth > 0)) {
                 Reply(); Children()

@@ -1,5 +1,8 @@
 package app.crack
 
+import app.crack.domain.*
+import app.crack.data.CrackBackend
+
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.junit.Assert.*
@@ -34,19 +37,19 @@ class StageHostTest {
             System.getenv("CRACK_TEST_ORIGIN") == "https://127.0.0.1:18443")
         runBlocking {
             withTimeout(90_000) {
-                val api = CrackApi(BuildConfig.ORIGIN, MemoryStore())
+                val api = CrackBackend(BuildConfig.ORIGIN, { null }, { true })
                 try {
-                    api.authenticate("register", "stage" + requestId().take(7), requestId(), "lime")
-                    val root = api.publish(Draft(text = "Are we live?"))
+                    api.account.authenticate(AuthMode.Register, "stage" + requestId().take(7), requestId(), "lime")
+                    val root = api.conversations.publish(Draft(text = "Are we live?"))
                     val ready = CompletableDeferred<Unit>()
                     val stream = async {
-                        api.watch(root.id,0).onEach { if (it.isEmpty()) ready.complete(Unit) }
+                        api.conversations.watch(root.id,0).onEach { if (it.isEmpty()) ready.complete(Unit) }
                             .toList().flatten()
                     }
                     ready.await()
-                    api.end(root.id)
+                    api.conversations.end(root.id)
                     assertEquals(listOf("crack.created","crack.ended"), stream.await().map { it.type })
-                    api.logout()
+                    api.account.logout()
                 } finally { api.close() }
             }
         }

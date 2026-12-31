@@ -1,5 +1,8 @@
 package app.crack
 
+import app.crack.domain.*
+import app.crack.data.CrackBackend
+
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,7 +28,7 @@ class PrivateDeviceTest {
         val body = "My alarm snoozes me. $suffix"
         val dish = "It asked for five more minutes."
         val reply = "We are still negotiating."
-        val other = CrackApi(BuildConfig.ORIGIN, MemoryStore())
+        val other = CrackBackend(BuildConfig.ORIGIN, { null }, { true })
         try {
             see("Grab the mic")
             ui.onNodeWithContentDescription("Username").performTextInput(owner)
@@ -43,9 +46,9 @@ class PrivateDeviceTest {
             ui.onNodeWithText("Post crack").performClick()
             see("End crack")
             val root = runBlocking {
-                other.authenticate("register", "guest$suffix", requestId(), "peach")
-                val root = other.history(false, "open").results.single { it.body == body }
-                other.answer(Draft(root.id, text = dish))
+                other.account.authenticate(AuthMode.Register, "guest$suffix", requestId(), "peach")
+                val root = other.feed.history(false, Filter.Open).results.single { it.body == body }
+                other.conversations.answer(Draft(root.id, text = dish))
                 root
             }
             see(dish)
@@ -60,9 +63,9 @@ class PrivateDeviceTest {
             ui.onAllNodesWithText("End crack").onLast().performClick()
             see("This crack has ended. You can still read every reply.")
             runBlocking {
-                val done = other.crack(root.id)
+                val done = other.conversations.crack(root.id)
                 check(done.closed && done.directCount == 1 && done.totalCount == 2)
-                other.logout()
+                other.account.logout()
             }
             ui.onNodeWithContentDescription("Your account").performClick()
             see("Sign out")

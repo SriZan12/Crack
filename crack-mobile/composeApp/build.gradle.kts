@@ -1,11 +1,10 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    kotlin("multiplatform") version "2.1.21"
-    kotlin("plugin.serialization") version "2.1.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.21"
-    id("org.jetbrains.compose") version "1.8.2"
-    id("com.android.application") version "8.7.3"
+    kotlin("multiplatform")
+    kotlin("plugin.compose")
+    id("org.jetbrains.compose")
+    id("com.android.application")
 }
 
 // Private staging is opt-in. Ordinary debug, iOS and release builds need no staging identity.
@@ -26,30 +25,31 @@ kotlin {
     }
 
     sourceSets {
-        val ktor = "3.1.3"
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.components.resources)
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
-            implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
-            implementation("io.ktor:ktor-client-core:$ktor")
-            implementation("io.ktor:ktor-client-websockets:$ktor")
+            implementation(project(":domain"))
+            implementation(project(":data"))
+            implementation(project(":presentation"))
+            implementation(libs.koin)
+            implementation(libs.lifecycle.runtime.compose)
+            implementation(libs.coroutines.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
-            implementation("io.ktor:ktor-client-mock:$ktor")
+            implementation(libs.coroutines.test)
+            implementation(libs.ktor.mock)
+            implementation(libs.serialization.json)
         }
         androidMain.dependencies {
-            implementation("androidx.activity:activity-compose:1.10.1")
-            implementation("io.ktor:ktor-client-okhttp:$ktor")
+            implementation(libs.activity.compose)
         }
         val androidUnitTest by getting {
             dependencies {
-                implementation("org.robolectric:robolectric:4.14.1")
-                implementation("androidx.compose.ui:ui-test-junit4:1.8.2")
+                implementation(libs.robolectric)
+                implementation(libs.compose.ui.test)
             }
         }
         if (privateStage) {
@@ -57,21 +57,17 @@ kotlin {
             val androidInstrumentedTest by getting {
                 kotlin.srcDir("src/privateDeviceTest/kotlin")
                 dependencies {
-                    implementation("androidx.test:runner:1.5.0")
-                    implementation("androidx.test.ext:junit:1.1.5")
-                    implementation("androidx.compose.ui:ui-test-junit4:1.8.2")
+                    implementation(libs.android.test.runner)
+                    implementation(libs.android.test.junit)
+                    implementation(libs.compose.ui.test)
                 }
             }
         }
         val desktopMain by getting {
             dependencies {
                 implementation(compose.desktop.currentOs)
-                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
-                implementation("io.ktor:ktor-client-okhttp:$ktor")
+                implementation(libs.coroutines.swing)
             }
-        }
-        if (System.getProperty("os.name").startsWith("Mac")) iosMain.dependencies {
-            implementation("io.ktor:ktor-client-darwin:$ktor")
         }
     }
 }

@@ -1,17 +1,18 @@
 package app.crack
 
+import app.crack.domain.*
+import app.crack.domain.Target
+import app.crack.presentation.*
+
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlin.test.*
 
 /** Exercise the shared composables with real press/release events in a fixed phone viewport. */
@@ -24,9 +25,9 @@ class InteractionTest {
     private val direct = Dish(2, 1, null, guest, "In pajamas.\nOutside.", false, 2, 1)
     private val reply = Dish(3, 1, 2, owner, "You still came.", false, 3, 0)
 
-    private class Phone(val state: CrackState, dark: Boolean) {
+    private class Phone(val state: AppViewModel, dark: Boolean) {
         val scene = ImageComposeScene(width = 780, height = 1688, density = Density(2f)) {
-            CrackApp(state, dark)
+            CrackApp(state.collectUiState(false), state::dispatch, dark)
         }
         fun draw() = repeat(3) { scene.render().close() }
         fun swipeRight(y: Int, distance: Int) {
@@ -48,106 +49,104 @@ class InteractionTest {
         }
     }
 
-    private fun phone(user: Member, dark: Boolean = false, check: Phone.() -> Unit) {
+    private fun phone(user: Member, dark: Boolean = false, home: Boolean = false, closed: Boolean = false, check: Phone.() -> Unit) {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        val state = CrackState(CrackApi("http://127.0.0.1:8000", MemoryStore()), scope)
-        state.user = user
-        state.screen = Screen.Thread
-        state.discussion = Discussion(root).page(null, Page(listOf(direct)))
+        val api = testBackend()
+        val joke = if (closed) root.copy(endedAt = "2026-01-01T12:00:00Z") else root
+        val discussion = Discussion(joke).page(null, Page(listOf(direct)))
             .page(direct.id, Page(listOf(reply))).copy(expanded = setOf(direct.id))
+        val state = testModel(api, scope, user, if (home) Screen.Home else Screen.Thread,
+            discussion = if (home) null else discussion)
         val phone = Phone(state, dark)
         try { phone.check() }
-        finally { phone.scene.close(); scope.cancel(); state.api.close() }
+        finally { phone.scene.close(); scope.cancel(); api.close() }
     }
 
     @Test fun stripSeparatesReadingRevealingAndReplying() = runTest {
         var requests = 0
-        val api = CrackApi("https://example.invalid", MemoryStore(), HttpClient(MockEngine { request ->
+        val api = testBackend(reader, MockEngine { request ->
             requests++
             if (request.url.encodedPath.endsWith("/dishes/"))
-                respond(Json.encodeToString(Page(listOf(direct))))
-            else respond(Json.encodeToString(root))
-        }))
-        api.session.value = Session(reader, "access", "refresh")
-        val state = CrackState(api, this)
-        state.user = reader
-        state.feed = listOf(root)
-        state.previews = mapOf(root.id to direct)
-        state.screen = Screen.Home
+                respond(wire(Page(listOf(direct))))
+            else respond(wire(root))
+        })
+        val state = testModel(api, this, reader, Screen.Home, listOf(root), mapOf(root.id to direct))
         val phone = Phone(state, false)
         try {
             phone.tap(315, 77)
-            assertTrue(state.masked(direct))
+            assertTrue(state.home.state.value.masked(direct))
             phone.tap(300, 159)
-            assertFalse(state.masked(direct))
+            assertFalse(state.home.state.value.masked(direct))
             assertEquals(0, requests)
             phone.tap(75, 159)
-            while (state.busy) yield()
-            assertEquals(Screen.Thread, state.screen)
-            assertNull(state.draft)
-            state.back()
-            assertFalse(state.masked(direct))
+            while (state.state.value.busy) yield()
+            assertEquals(Screen.Thread, state.state.value.screen)
+            assertNull(state.composer.state.value.draft)
+            state.dispatch(AppAction.Back)
+            assertFalse(state.home.state.value.masked(direct))
             phone.tap(300, 159)
-            while (state.busy) yield()
-            assertEquals(direct.id, state.draft?.parent)
-            assertEquals(root.id, state.draft?.root)
+            while (state.state.value.busy) yield()
+            assertEquals(direct.id, state.composer.state.value.draft?.parent)
+            assertEquals(root.id, state.composer.state.value.draft?.root)
         } finally { phone.scene.close(); api.close() }
     }
 
-    @Test fun newCrackAndCancel() = phone(reader) {
-        state.screen = Screen.Home
-        state.discussion = null
+    @Test fun newCrackAndCancel() = phone(reader, home = true) {
         tap(180, 805)
-        val draft = assertNotNull(state.draft)
+        val draft = assertNotNull(state.composer.state.value.draft)
         assertNull(draft.root)
         assertFalse(draft.valid)
         tap(195, 800) // The empty submit control is disabled.
-        assertSame(draft, state.draft)
-        assertFalse(state.busy)
+        assertSame(draft, state.composer.state.value.draft)
+        assertFalse(state.state.value.busy)
         tap(33, 34)
-        assertNull(state.draft)
-        assertEquals(Screen.Home, state.screen)
+        assertNull(state.composer.state.value.draft)
+        assertEquals(Screen.Home, state.state.value.screen)
     }
 
     @Test fun dishAndNestedReplySelectTheRightTarget() = phone(reader) {
         tap(167, 801)
-        assertEquals(root.id, state.draft?.root)
-        assertNull(state.draft?.parent)
+        assertEquals(root.id, state.composer.state.value.draft?.root)
+        assertNull(state.composer.state.value.draft?.parent)
         tap(33, 34)
         tap(340, 476)
-        assertTrue(state.discussion!!.expanded.isEmpty())
-        assertEquals(1, state.discussion!!.rows().size)
+        assertTrue(state.thread.state.value.discussion!!.expanded.isEmpty())
+        assertEquals(1, state.thread.state.value.discussion!!.rows().size)
         tap(340, 476)
-        assertEquals(2, state.discussion!!.rows().size)
+        assertEquals(2, state.thread.state.value.discussion!!.rows().size)
         tap(83, 476)
-        assertEquals(root.id, state.draft?.root)
-        assertEquals(direct.id, state.draft?.parent)
+        assertEquals(root.id, state.composer.state.value.draft?.root)
+        assertEquals(direct.id, state.composer.state.value.draft?.parent)
     }
 
     @Test fun swipeOnlyOpensAnEligibleReplyAfterThreshold() = phone(reader) {
         swipeRight(415, 38)
-        assertNull(state.draft)
+        assertNull(state.composer.state.value.draft)
         swipeRight(415, 145)
-        assertEquals(direct.id, state.draft?.parent)
-        assertTrue(state.draft!!.text.isEmpty())
-        state.back()
-        state.discussion = state.discussion!!.copy(root = root.copy(endedAt = "2026-01-01T12:00:00Z"))
-        swipeRight(415, 145)
-        assertNull(state.draft)
+        assertEquals(direct.id, state.composer.state.value.draft?.parent)
+        assertTrue(state.composer.state.value.draft!!.text.isEmpty())
+        state.dispatch(AppAction.Back)
     }
 
-    @Test fun cancelEndThenReadClosedThread() = phone(owner, dark = true) {
+    @Test fun closedThreadIgnoresSwipes() = phone(reader, closed = true) {
+        swipeRight(415, 145)
+        assertNull(state.composer.state.value.draft)
+    }
+
+    @Test fun cancelEnd() = phone(owner, dark = true) {
         tap(304, 804)
-        assertTrue(state.confirmEnd)
+        assertTrue(state.thread.state.value.confirmEnd)
         tap(195, 800)
-        assertFalse(state.confirmEnd)
-        assertFalse(state.discussion!!.root.closed)
-        state.discussion = state.discussion!!.copy(root = root.copy(endedAt = "2026-01-01T12:00:00Z"))
+        assertFalse(state.thread.state.value.confirmEnd)
+        assertFalse(state.thread.state.value.discussion!!.root.closed)
+    }
+
+    @Test fun closedThreadStillExpands() = phone(owner, dark = true, closed = true) {
         tap(304, 804)
-        assertFalse(state.confirmEnd)
+        assertFalse(state.thread.state.value.confirmEnd)
         tap(83, 476)
-        assertNull(state.draft)
+        assertNull(state.composer.state.value.draft)
         tap(340, 476)
-        assertTrue(state.discussion!!.expanded.isEmpty())
+        assertTrue(state.thread.state.value.discussion!!.expanded.isEmpty())
     }
 }
