@@ -2,12 +2,14 @@
 
 One joke starts a thread. Anyone else can Dish on it, everyone can answer a Dish, and the creator can close every branch. This directory contains the Phase 04 API and live conversation service. The [Compose client](../crack-mobile/) uses the same contract.
 
+See [Phase 08B environment separation](../crack-deploy/) for the private QA and production profiles. This guide covers local DEV.
+
 ## Start locally
 
 Use Docker Engine with Compose v2 and BuildKit. Run in the directory containing compose.yaml. Copy the environment example only on first setup. Its values are for a local machine.
 
 ~~~sh
-cp .env.example .env
+test -f .env || cp .env.example .env
 docker compose up -d --build --wait
 docker compose exec api python manage.py seed_demo
 curl -fsS http://127.0.0.1:8000/health/ready/

@@ -19,8 +19,9 @@ internal fun testBackend(user: Member, engine: MockEngine): CrackBackend {
         put("user", user.json())
         put("access", "access")
         put("refresh", "refresh")
+        put("origin", "http://127.0.0.1:8000")
     }.toString())
-    return CrackBackend("https://example.invalid", store::read, store::write, HttpClient(engine))
+    return CrackBackend("http://127.0.0.1:8000", store::read, store::write, HttpClient(engine))
 }
 
 internal fun testModel(

@@ -9,6 +9,7 @@ One person posts a joke. Other people discover it at random and add a **Dish**. 
 | [crack-mobile](crack-mobile/) | Compose Multiplatform UI, shared Kotlin client, Android and iOS hosts, desktop app and tests |
 | [crack-backend](crack-backend/) | Django REST API, WebSockets, PostgreSQL, Redis, migrations and tests |
 | [crack-staging](crack-staging/) | Private HTTPS and WSS stack, Android staging build instructions and device tests |
+| [crack-deploy](crack-deploy/) | Phase 08B environment boundaries, production Compose template and release checks |
 
 ## Run locally
 

@@ -73,12 +73,17 @@ class ThreadConsumer(AsyncJsonWebsocketConsumer):
                 b"authorization",
                 b"x-forwarded-for",
                 b"x-forwarded-proto",
+                b"x-crack-environment",
             }:
                 return await self.close(code=4403)
             headers[name] = value
         host = split_domain_port(headers.get(b"host", b"").decode("latin1"))[0]
         if (
             not self.secure_transport(self.scope, headers)
+            or (
+                b"x-crack-environment" in headers
+                and headers[b"x-crack-environment"] != settings.CRACK_ENV.encode()
+            )
             or b"origin" in headers
             or not host
             or not validate_host(host, settings.ALLOWED_HOSTS)

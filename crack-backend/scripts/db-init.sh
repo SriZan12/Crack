@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dedicated staging database only. Also upgrades existing Phase 07 volumes.
+# Dedicated Crack database only. Also upgrades existing Phase 07 volumes.
 set -eu
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f - <<'SQL'
 \getenv app_password CRACK_APP_PASSWORD
@@ -11,8 +11,8 @@ ALTER ROLE crack_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_pa
 ALTER ROLE crack_app SET statement_timeout = '10s';
 ALTER ROLE crack_app SET lock_timeout = '3s';
 ALTER ROLE crack_app SET idle_in_transaction_session_timeout = '30s';
-REVOKE ALL ON DATABASE crack FROM PUBLIC;
-GRANT CONNECT ON DATABASE crack TO crack_migrator, crack_app;
+REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"DBNAME" TO crack_migrator, crack_app;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, crack_app;
 GRANT USAGE, CREATE ON SCHEMA public TO crack_migrator;
 GRANT USAGE ON SCHEMA public TO crack_app;

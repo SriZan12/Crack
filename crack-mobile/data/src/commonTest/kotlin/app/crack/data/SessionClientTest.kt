@@ -28,7 +28,7 @@ class SessionClientTest {
                 else -> error("unexpected request")
             }
         }
-        val api = CrackBackend("https://example.invalid", { stored }, { stored = it; true }, HttpClient(engine))
+        val api = CrackBackend("http://127.0.0.1:8000", { stored }, { stored = it; true }, HttpClient(engine))
         try {
             assertEquals("one-off",api.account.authenticate(AuthMode.Register,"nina","test password","heart").recoveryCode)
             assertFalse(stored!!.contains("one-off"))
@@ -46,5 +46,34 @@ class SessionClientTest {
         try {
             assertFailsWith<IllegalArgumentException> { CrackBackend("http://example.org", { null }, { true }, http) }
         } finally { http.close() }
+    }
+}
+
+class ApiIsolationTest {
+    @Test fun originsAreUnambiguous() {
+        assertEquals("dev", ApiTarget("http://10.0.2.2:8000").environment)
+        assertEquals("qa", ApiTarget("https://127.0.0.1:18443").environment)
+        assertEquals("prod", ApiTarget("https://api.crack-demo.org").environment)
+        listOf("http://192.168.1.75:8000", "https://localhost", "https://127.0.0.1:8000",
+            "https://api.crack.invalid", "https://api.crack-demo.org/api/v1", "https://a@b.org",
+            "https://app.dev?token=1", "http://127.0.0.1:65536").forEach { origin ->
+            assertFailsWith<IllegalArgumentException> { ApiTarget(origin) }
+        }
+    }
+
+    @Test fun credentialsStayWithTheIssuingOrigin() = runTest {
+        var saved: String? = null
+        fun open(origin: String) = CrackBackend(origin, { saved }, { saved = it; true }, HttpClient(MockEngine {
+            assertEquals("prod", it.headers["X-Crack-Environment"])
+            respond("""{"user":{"id":1,"username":"qa","avatar":"lime"},"access":"temp","refresh":"temp-r"}""")
+        }))
+        val prod = "https://api.crack-demo.org"
+        val original = open(prod)
+        original.account.authenticate(AuthMode.Login, "qa", "test-only", "lime")
+        original.close()
+        for (origin in listOf(prod, "https://other.crack-demo.org", "http://localhost:8000", "https://127.0.0.1:18443")) {
+            val reopened = open(origin)
+            try { assertEquals(origin == prod, reopened.account.signedIn) } finally { reopened.close() }
+        }
     }
 }

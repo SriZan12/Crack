@@ -20,10 +20,18 @@ def main():
     tls = ssl.create_default_context(cafile=CA)
     with ExitStack() as stack:
         client = stack.enter_context(
-            httpx.Client(base_url=f"https://{HOST}", timeout=25, verify=tls, trust_env=False)
+            httpx.Client(
+                base_url=f"https://{HOST}",
+                timeout=25,
+                verify=tls,
+                trust_env=False,
+                headers={"X-Crack-Environment": "qa"},
+            )
         )
         for name in ("live", "ready"):
             response = client.get(f"/health/{name}/")
+            if response.headers.get("X-Crack-Environment") != "qa":
+                raise RuntimeError("Use the private QA stack before creating test accounts.")
             assert response.json() == {name: True}
             assert "max-age=" in response.headers["strict-transport-security"]
         for path in ("/admin/", "/api/docs/", "/api/schema/"):
@@ -87,7 +95,7 @@ def main():
             sock = stack.enter_context(
                 connect(
                     f"wss://{HOST}/ws/v1/{path}?after={cursor}",
-                    additional_headers={"Authorization": member},
+                    additional_headers={"Authorization": member, "X-Crack-Environment": "qa"},
                     ssl=tls,
                     proxy=None,
                     open_timeout=25,

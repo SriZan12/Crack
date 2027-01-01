@@ -3,10 +3,12 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from .environment import CHANNELS, environment, validate_boundary
 from .security import allowed_hosts, database_config, flag, networks, validate_services
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEBUG = flag("DJANGO_DEBUG")
+CRACK_ENV = environment(DEBUG)
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "local-build-key" if DEBUG else "")
 if not DEBUG and (
     len(SECRET_KEY) < 50
@@ -96,6 +98,9 @@ DATABASES = {
     }
 }
 REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:56379/0")
+validate_boundary(
+    CRACK_ENV, ALLOWED_HOSTS, SECRET_KEY, DATABASES["default"], REDIS_URL, TRUSTED_PROXIES
+)
 if not DEBUG:
     validate_services(ALLOWED_HOSTS, DATABASES["default"], REDIS_URL, REGISTRATION_NETWORKS)
     DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 3
@@ -104,7 +109,7 @@ CHANNEL_LAYERS = {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
             "hosts": [{"address": REDIS_URL, "socket_connect_timeout": 1, "socket_timeout": 10}],
-            "prefix": os.getenv("CHANNEL_PREFIX", "crack"),
+            "prefix": CHANNELS[CRACK_ENV],
             "expiry": 30,
         },
     }

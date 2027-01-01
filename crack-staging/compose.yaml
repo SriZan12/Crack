@@ -8,6 +8,7 @@ x-runtime: &runtime
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
 x-settings: &settings
+  CRACK_ENV: qa
   DJANGO_DEBUG: "0"
   DJANGO_SECRET_KEY: ${STAGE_SECRET:?initialize staging}
   DJANGO_ALLOWED_HOSTS: "127.0.0.1"
@@ -46,7 +47,7 @@ services:
       CRACK_MIGRATOR_PASSWORD: ${STAGE_MIGRATOR:?run ./stage up}
       CRACK_APP_PASSWORD: ${STAGE_APP:?initialize staging}
     volumes:
-      - ./db-init.sh:/db-init.sh:ro
+      - ../crack-backend/scripts/db-init.sh:/db-init.sh:ro
     entrypoint: ["sh", "/db-init.sh"]
     restart: "no"
   redis:
@@ -65,6 +66,7 @@ services:
     <<: *runtime
     environment:
       <<: *settings
+      CRACK_PROCESS: migrate
       DATABASE_URL: "postgresql://crack_migrator:${STAGE_MIGRATOR}@db:5432/crack"
     depends_on:
       roles: {condition: service_completed_successfully}

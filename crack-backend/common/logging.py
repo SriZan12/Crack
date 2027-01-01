@@ -20,6 +20,7 @@ class SafeErrorFormatter(logging.Formatter):
         exception = record.exc_info and record.exc_info[0]
         return json.dumps(
             {
+                "environment": settings.CRACK_ENV,
                 "event": record.name,
                 "level": record.levelname,
                 "status": getattr(record, "status_code", None),
@@ -53,11 +54,13 @@ class RequestLog:
         else:
             response = self.get_response(request)
         response["X-Request-ID"] = rid
+        response["X-Crack-Environment"] = settings.CRACK_ENV
         if request.path.startswith("/api/"):
             response["Cache-Control"] = "private, no-store"
         log.info(
             json.dumps(
                 {
+                    "environment": settings.CRACK_ENV,
                     "request_id": rid,
                     "method": request.method,
                     "route": getattr(request.resolver_match, "route", None),

@@ -2,10 +2,13 @@
 
 ## Environments
 
+Use the [Phase 08B profiles](../../crack-deploy/) for the exact service names, network boundaries, TLS paths, login roles and mobile origins required at startup.
+
 Python 3.12, Django 5.2 LTS, Django REST Framework 3.18, psycopg 3, Channels 4, Daphne 4, PostgreSQL 16 and Redis 7.4 are the tested baseline. The LTS framework supports the selected Python release and offers ASGI, migrations and row locking. PostgreSQL-specific constraints and triggers are part of the schema. SQLite is unsupported. Redis is used for Channels. Use the lockfile for exact application versions and refresh security patches regularly.
 
 | Setting | Meaning |
 |---|---|
+| CRACK_ENV, CRACK_PROCESS | Use dev for local debug, qa for private parity and prod for the release stack. The api process uses the runtime login. Only the migrate process may use the migration login. |
 | DJANGO_DEBUG | Set 1 only in local development. It enables the sample-data command and verbose errors. |
 | DJANGO_SECRET_KEY | Inject a randomly generated secret of at least 50 characters in non-debug environments. Store it in the deployment's secret manager. |
 | DJANGO_ALLOWED_HOSTS | Required outside debug. Use comma-separated exact hostnames or IPs, without schemes, wildcard entries or ports. Match the Host on WebSocket upgrades. |

@@ -33,7 +33,7 @@ class AppGraphTest {
             }
         }
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-        val graph = AppGraph(CrackBackend("https://example.invalid", store::read, store::write, HttpClient(engine)))
+        val graph = AppGraph(CrackBackend("http://127.0.0.1:8000", store::read, store::write, HttpClient(engine)))
         try {
             val app = graph.app
             suspend fun perform(action: AppAction) {

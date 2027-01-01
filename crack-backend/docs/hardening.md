@@ -2,6 +2,8 @@
 
 This phase prepares the existing Django, PostgreSQL, Redis and Daphne stack for a restricted pilot. It keeps local development and private QA usable. No public environment, cloud resources, mobile URLs or delivery pipelines are created here.
 
+[Phase 08B](../../crack-deploy/) adds required environment identities and moves the shared database role script into the backend. Use those profiles when applying the controls below.
+
 ## Configuration changes
 
 - The [local development instructions](../README.md#start-locally) still use DJANGO_DEBUG=1. This enables local registration, admin, schema and API docs. Keep it on a trusted machine.
@@ -26,7 +28,7 @@ Request logs contain a generated ID, method, route template, status and duration
 
 Use a dedicated database. A bootstrap owner provisions logins. The non-superuser crack_migrator owns the schema objects. The API receives only crack_app credentials. Use a separate, private database role for administrative work.
 
-The [role bootstrap](../../crack-staging/db-init.sh) handles new and Phase 07 staging databases. It transfers existing Django tables and trigger functions within the dedicated database. The [grant policy](../config/runtime-grants.sql) is applied by the migration owner in one transaction after migrations. The policy revokes broad table and sequence permissions in the public schema. Never run it on a shared database. Review grants when adding fields, tables or sequences. Device deletion is required for password-change revocation. Conversation triggers need update rights on counters.
+The [role bootstrap](../scripts/db-init.sh) handles new and Phase 07 staging databases. It transfers existing Django tables and trigger functions within the dedicated database. The [grant policy](../config/runtime-grants.sql) is applied by the migration owner in one transaction after migrations. The policy revokes broad table and sequence permissions in the public schema. Never run it on a shared database. Review grants when adding fields, tables or sequences. Device deletion is required for password-change revocation. Conversation triggers need update rights on counters.
 
 For an existing private staging installation, use the checkout containing the original .state and the correct Compose project. Schedule a quiet period. Preserve an encrypted backup of the database and identity first. Check for a subnet conflict with 172.30.84.0/28. Phase 08A adds a migration credential on first upgrade. Keep this stack on loopback.
 

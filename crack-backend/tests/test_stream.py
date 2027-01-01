@@ -45,7 +45,10 @@ async def test_replay_live_and_revocation(people, settings):
     blocked = socket(root, token, extra=[(b"origin", b"https://example.com")])
     assert await blocked.connect() == (False, 4403)
     await blocked.disconnect()
-    ws = socket(root, token)
+    wrong = socket(root, token, extra=[(b"x-crack-environment", b"prod")])
+    assert await wrong.connect() == (False, 4403)
+    await wrong.disconnect()
+    ws = socket(root, token, extra=[(b"x-crack-environment", b"dev")])
     assert (await ws.connect())[0]
     assert (await ws.receive_json_from())["type"] == "ready"
     assert (await ws.receive_json_from())["type"] == "crack.created"

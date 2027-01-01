@@ -12,12 +12,13 @@ from .conftest import client
 @pytest.fixture
 def production(monkeypatch):
     env = {
+        "CRACK_ENV": "prod",
         "DJANGO_DEBUG": "0",
-        "DJANGO_SECRET_KEY": "test-fixture-only-abc123" * 3,
-        "DJANGO_ALLOWED_HOSTS": "api.example.test",
-        "DATABASE_URL": "postgresql://api:pass@db/crack?sslmode=verify-full",
-        "REDIS_URL": "rediss://worker:pass@redis:6379/0",
-        "CHANNEL_PREFIX": "test-private",
+        "DJANGO_SECRET_KEY": "prod-" + "test-fixture-only-abc123" * 3,
+        "DJANGO_ALLOWED_HOSTS": "api.crack-demo.org",
+        "DATABASE_URL": "postgresql://crack_app:pass@prod-db/crack_prod?sslmode=verify-full&sslrootcert=/run/crack/ca.pem",
+        "REDIS_URL": "rediss://:pass@prod-redis:6379/0?ssl_ca_certs=/run/crack/ca.pem",
+        "CHANNEL_PREFIX": "crack_prod",
         "TRUST_TLS_PROXY": "1",
         "TRUSTED_PROXY_CIDRS": "10.0.0.8/32",
     }
@@ -48,12 +49,32 @@ def test_production_defaults(production):
     [
         ("DJANGO_SECRET_KEY", "local-" + "sample" * 10),
         ("DJANGO_SECRET_KEY", "x" * 64),
+        ("CRACK_ENV", ""),
+        ("CRACK_ENV", "production"),
+        ("CRACK_ENV", "dev"),
+        ("CRACK_ENV", "qa"),
+        ("CRACK_PROCESS", "migrate"),
+        ("DJANGO_DEBUG", "1"),
         ("DJANGO_DEBUG", "true"),
+        ("DJANGO_ALLOWED_HOSTS", "127.0.0.1"),
+        ("DJANGO_ALLOWED_HOSTS", "api.crack.invalid"),
+        ("DJANGO_SECRET_KEY", "qa-only-key-abc" * 5),
+        ("CHANNEL_PREFIX", "crack_dev"),
+        ("CHANNEL_PREFIX", "private_stage7"),
+        (
+            "DATABASE_URL",
+            "postgresql://crack_app:pass@db/crack_prod?sslmode=verify-full&sslrootcert=/run/crack/ca.pem",
+        ),
+        (
+            "DATABASE_URL",
+            "postgresql://crack_app:pass@prod-db/crack_prod?sslmode=verify-full&sslrootcert=/run/crack/ca.pem&host=db",
+        ),
+        ("REDIS_URL", "rediss://:pass@redis/0?ssl_ca_certs=/run/crack/ca.pem"),
         ("DJANGO_ALLOWED_HOSTS", ""),
         ("DJANGO_ALLOWED_HOSTS", "localhost,*"),
         ("DJANGO_ALLOWED_HOSTS", ".example.test"),
         ("DJANGO_ALLOWED_HOSTS", "https://example.test"),
-        ("DJANGO_ALLOWED_HOSTS", "api.example.test:8443"),
+        ("DJANGO_ALLOWED_HOSTS", "api.crack-demo.org:8443"),
         ("TRUSTED_PROXY_CIDRS", ""),
         ("TRUSTED_PROXY_CIDRS", "0.0.0.0/0"),
         ("TRUST_TLS_PROXY", "0"),
@@ -157,9 +178,52 @@ def test_service_error_logs_exclude_request_and_exception_data():
         )
     data = json.loads(SafeErrorFormatter().format(record))
     assert data == {
+        "environment": "dev",
         "event": "django.request",
         "level": "ERROR",
         "status": None,
         "request_id": None,
         "exception": "ValueError",
     }
+
+
+def test_no_implicit_deployment(production, monkeypatch):
+    monkeypatch.delenv("CRACK_ENV")
+    with pytest.raises(ImproperlyConfigured, match="CRACK_ENV"):
+        production()
+
+
+@pytest.mark.parametrize(
+    "field", ["DJANGO_SECRET_KEY", "DATABASE_URL", "REDIS_URL", "CHANNEL_PREFIX"]
+)
+def test_dev_rejects_production_settings(production, monkeypatch, field):
+    import os
+
+    retained = os.environ[field]
+    for key, value in {
+        "CRACK_ENV": "dev",
+        "DJANGO_DEBUG": "1",
+        "DJANGO_SECRET_KEY": "local",
+        "DJANGO_ALLOWED_HOSTS": "localhost",
+        "TRUST_TLS_PROXY": "0",
+        "TRUSTED_PROXY_CIDRS": "",
+        "DATABASE_URL": "postgresql://crack:pass@db/crack",
+        "REDIS_URL": "redis://redis/0",
+        "CHANNEL_PREFIX": "crack_dev",
+    }.items():
+        monkeypatch.setenv(key, value)
+    assert production()["CRACK_ENV"] == "dev"
+    monkeypatch.setenv(field, retained)
+    with pytest.raises(ImproperlyConfigured):
+        production()
+
+
+def test_mobile_environment_tag():
+    api = client()
+    denied = api.post("/api/v1/auth/register/", {}, HTTP_X_CRACK_ENVIRONMENT="prod")
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "environment_mismatch"
+    for headers in [{}, {"HTTP_X_CRACK_ENVIRONMENT": "dev"}]:
+        result = api.get("/api/v1/me/", **headers)
+        assert result.status_code == 401
+        assert result["X-Crack-Environment"] == "dev"

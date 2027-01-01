@@ -41,4 +41,13 @@ class ProxyBoundary:
             meta["REMOTE_ADDR"] = str(client)
         # Validate the Host before any redirects, static files or view dispatch.
         request.get_host()
+        claimed = meta.get("HTTP_X_CRACK_ENVIRONMENT")
+        if (
+            request.path_info.startswith("/api/v1/")
+            and claimed is not None
+            and claimed != settings.CRACK_ENV
+        ):
+            return JsonResponse(
+                {"code": "environment_mismatch", "detail": "Check the app environment."}, status=403
+            )
         return self.get_response(request)
