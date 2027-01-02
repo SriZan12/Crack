@@ -40,8 +40,9 @@ struct Root: UIViewControllerRepresentable {
     func makeCoordinator() -> AppVisibility { AppVisibility() }
     func makeUIViewController(context: Context) -> UIViewController {
         let origin = Bundle.main.object(forInfoDictionaryKey: "CrackOrigin") as! String
+        let environment = Bundle.main.object(forInfoDictionaryKey: "CrackEnvironment") as? String
         return MainViewControllerKt.mainViewController(origin: origin, store: DeviceStore(),
-                                                        visibility: context.coordinator)
+                                                        visibility: context.coordinator, environment: environment)
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) {
         context.coordinator.foreground = active

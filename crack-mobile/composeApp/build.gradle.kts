@@ -130,6 +130,27 @@ android {
             require(url.none { it == '"' || it == '\\' || it.isISOControl() })
             buildConfigField("String", "ORIGIN", "\"$url\"")
         }
+        val cloudDevOrigin = providers.gradleProperty("crackCloudDevOrigin").orNull
+        val rehearsalOrigin = providers.gradleProperty("crackRehearsalOrigin").orNull
+        require(cloudDevOrigin == null || rehearsalOrigin == null || cloudDevOrigin != rehearsalOrigin) {
+            "Cloud DEV and rehearsal must use different origins."
+        }
+        listOf(Triple("cloudDev", cloudDevOrigin, ".clouddev"), Triple("rehearsal", rehearsalOrigin, ".rehearsal"))
+            .forEach { (type, origin, suffix) ->
+                origin?.let { url ->
+                    require(url.length <= 261 &&
+                        Regex("https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}").matches(url) &&
+                        url.substringAfterLast(".") !in setOf("invalid", "localhost", "local", "test", "example", "internal") &&
+                        url != releaseOrigin.get()) { "$type requires a distinct bare public HTTPS origin." }
+                    create(type) {
+                        initWith(getByName("release"))
+                        applicationIdSuffix = suffix
+                        versionNameSuffix = "-$type"
+                        matchingFallbacks += "release"
+                        buildConfigField("String", "ORIGIN", "\"$url\"")
+                    }
+                }
+            }
         if (privateStage) {
             create("staging") {
                 initWith(getByName("release"))

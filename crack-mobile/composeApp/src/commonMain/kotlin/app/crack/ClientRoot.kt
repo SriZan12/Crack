@@ -7,9 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun ClientRoot(
-    origin: String, store: CredentialStore, foreground: Boolean
+    origin: String, store: CredentialStore, foreground: Boolean, environment: String? = null
 ) {
-    val graph = remember(origin, store) { AppGraph(origin, store) }
+    val graph = remember(origin, store, environment) { AppGraph(origin, store, environment) }
     DisposableEffect(graph) { onDispose { graph.close() } }
     ClientRoot(graph.app, foreground)
 }

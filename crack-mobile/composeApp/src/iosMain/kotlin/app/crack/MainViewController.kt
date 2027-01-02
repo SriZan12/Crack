@@ -8,5 +8,5 @@ class AppVisibility {
     var foreground by mutableStateOf(true)
 }
 
-fun mainViewController(origin: String, store: CredentialStore, visibility: AppVisibility): UIViewController =
-    ComposeUIViewController { ClientRoot(origin, store, visibility.foreground) }
+fun mainViewController(origin: String, store: CredentialStore, visibility: AppVisibility, environment: String?): UIViewController =
+    ComposeUIViewController { ClientRoot(origin, store, visibility.foreground, environment) }

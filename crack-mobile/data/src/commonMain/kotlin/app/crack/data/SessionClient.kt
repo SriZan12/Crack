@@ -30,20 +30,20 @@ internal fun fields(vararg entries: Pair<String, String>) =
 /** Single owner of credentials, refresh serialization and authenticated transports. */
 internal class SessionClient(
     origin: String, read: () -> String?, private val write: (String?) -> Boolean,
-    private val http: HttpClient
+    private val http: HttpClient, environment: String? = null
 ) : AccountRepository {
-    private val target = ApiTarget(origin)
+    private val target = ApiTarget(origin, environment)
     private val base = target.origin
     private val lock = Mutex()
     private val session = MutableStateFlow(read()?.let {
-        runCatching { json.decodeFromString<SessionDto>(it) }.getOrNull()?.takeIf { it.origin == base }
+        runCatching { json.decodeFromString<SessionDto>(it) }.getOrNull()?.takeIf { it.origin == target.sessionBoundary }
     })
     override val signedIn get() = session.value != null
 
     fun close() = http.close()
 
     private fun save(value: SessionDto?) {
-        val safe = value?.copy(recoveryCode = null, origin = base)
+        val safe = value?.copy(recoveryCode = null, origin = target.sessionBoundary)
         val stored = write(safe?.let { json.encodeToString(it) })
         session.value = if (stored) safe else null
         if (!stored) throw ApiError(0, "storage")

@@ -22,7 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Retain the graph across configuration changes without keeping a reference to the Activity. */
 internal class AndroidClient(application: Application) : AndroidViewModel(application) {
-    private val graph = AppGraph(BuildConfig.ORIGIN, DeviceStore(application))
+    private val graph = AppGraph(BuildConfig.ORIGIN, DeviceStore(application), when (BuildConfig.BUILD_TYPE) { "cloudDev" -> "cloud-dev"; "rehearsal" -> "rehearsal"; else -> null })
     val model get() = graph.app
     override fun onCleared() = graph.close()
 }

@@ -13,7 +13,7 @@ import org.koin.dsl.module
 
 /** One graph per host. Windows, previews and test instances never share credentials or ViewModels. */
 internal class AppGraph(private val backend: CrackBackend) {
-    constructor(origin: String, store: CredentialStore) : this(CrackBackend(origin, store::read, store::write))
+    constructor(origin: String, store: CredentialStore, environment: String? = null) : this(CrackBackend(origin, store::read, store::write, environment))
 
     private val container = koinApplication {
         modules(module {
