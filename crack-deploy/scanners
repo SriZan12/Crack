@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Install official release binaries only after verifying the pinned asset digests.
+set -euo pipefail
+dest=${1:?Specify a tools directory}
+mkdir -p "$dest"
+case "$(uname -m)" in
+    x86_64)
+        arch=amd64
+        syft_hash=8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+        grype_hash=eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe ;;
+    aarch64)
+        arch=arm64
+        syft_hash=3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2
+        grype_hash=aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532cb5f145 ;;
+    *) exit 2 ;;
+esac
+install_scanner() {
+    local name=$1 version=$2 hash=$3 archive
+    archive=$(mktemp)
+    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
+        "https://github.com/anchore/$name/releases/download/v$version/${name}_${version}_linux_$arch.tar.gz" -o "$archive"
+    echo "$hash  $archive" | sha256sum -c -
+    tar -C "$dest" -xzf "$archive" "$name"
+    rm -f "$archive"
+}
+install_scanner syft 1.58.0 "$syft_hash"
+install_scanner grype 0.124.0 "$grype_hash"

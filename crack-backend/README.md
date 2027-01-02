@@ -2,12 +2,14 @@
 
 One joke starts a thread. Anyone else can Dish on it, everyone can answer a Dish, and the creator can close every branch. This directory contains the Phase 04 API and live conversation service. The [Compose client](../crack-mobile/) uses the same contract.
 
+See [Phase 08B environment separation](../crack-deploy/) for the private QA and production profiles. This guide covers local DEV.
+
 ## Start locally
 
 Use Docker Engine with Compose v2 and BuildKit. Run in the directory containing compose.yaml. Copy the environment example only on first setup. Its values are for a local machine.
 
 ~~~sh
-cp .env.example .env
+test -f .env || cp .env.example .env
 docker compose up -d --build --wait
 docker compose exec api python manage.py seed_demo
 curl -fsS http://127.0.0.1:8000/health/ready/
@@ -30,6 +32,7 @@ Read the [Phase 04 architecture and code review](docs/review.md) for the fixes, 
 | [API decisions](docs/contract.md) | Resource map and operation semantics |
 | [Client guide](docs/mobile.md) | REST examples, mobile session handling, live events, retry and reconnect |
 | [Verification](docs/verification.md) | What was tested, how to repeat it and remaining risks |
+| [Phase 08A](docs/hardening.md) | Enrollment policy, proxy trust, database permissions, verification and upgrade steps |
 | [Operations](docs/operations.md) | Environments, secrets, deployment, backup and monitoring |
 | accounts | Identity, credential rotation, recovery and user profiles |
 | conversations | Commands, queries, PostgreSQL invariants, history and Channels |

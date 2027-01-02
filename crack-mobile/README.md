@@ -1,6 +1,6 @@
-# Crack · Private staging
+# Crack · Mobile
 
-See the [Phase 07 staging guide](../crack-staging/README.md) for the isolated HTTPS backend, dedicated Android package and device tests. The instructions below cover the separate Phase 06 development builds.
+See the [Phase 07 staging guide](../crack-staging/README.md) for the isolated HTTPS backend, dedicated Android package and device tests. The [Phase 08B guide](../crack-deploy/) explains the separate app identities and how to test with a backend on a second laptop.
 
 One joke, many Dishes, one shared ending. The Android and iOS hosts share Compose screens and Kotlin networking with a JVM desktop development client. Use the [build prompt](PHASE-05.md) for scope and the [Phase 06 QA report](QA-report.md) for current test coverage and release gaps. The [Phase 05 baseline](VERIFICATION.md) is preserved for comparison.
 
@@ -35,7 +35,7 @@ The debug app connects to http://127.0.0.1:8000 through the ADB bridge. Repeat t
 
 ## iOS
 
-Use a Mac with JDK 17 and Xcode 16 or newer. Open **iosApp/iosApp.xcodeproj** and run the Crack target on an iOS 16 or newer simulator. The Xcode build phase invokes the Gradle wrapper to build the shared framework. Xcode needs access to JDK 17. Set your development team and unique bundle ID for a physical device. The simulator uses http://localhost:8000 on the Mac. For physical devices use a reachable HTTPS server and change the CRACK_ORIGIN build setting.
+Use a Mac with JDK 17 and Xcode 16 or newer. Open **iosApp/iosApp.xcodeproj** and run the Crack target on an iOS 16 or newer simulator. The Xcode build phase invokes the Gradle wrapper to build the shared framework. Xcode needs access to JDK 17. Debug uses the app ID **app.crack.mobile.dev** and http://localhost:8000 on the Mac simulator. The release target uses **app.crack.mobile** and requires a signing team and a reviewed HTTPS host in **CRACK_PROD_ORIGIN**. Local debug networking is available only in the debug plist.
 
 ## Desktop
 
@@ -43,7 +43,7 @@ Use a Mac with JDK 17 and Xcode 16 or newer. Open **iosApp/iosApp.xcodeproj** an
 ./gradlew :composeApp:run
 ~~~
 
-Use a graphical session. The default server is http://127.0.0.1:8000. Set the CRACK_ORIGIN environment variable to use another origin. The desktop target retains credentials in memory only and signs out locally on process exit. Explicit Sign out also revokes the session on the server.
+Use a graphical session. The default server is http://127.0.0.1:8000. Use CRACK_ORIGIN only for a supported local DEV address or the private QA endpoint. The desktop target retains credentials in memory only and signs out locally on process exit. Explicit Sign out also revokes the session on the server.
 
 ## Verification
 
@@ -81,7 +81,8 @@ Android unit tests use Robolectric with Android 15. The first run needs access t
 
 ## Deployment boundaries
 
-- Release builds default to an intentionally unresolvable HTTPS address. Supply **-PcrackOrigin=https://your-domain** on Android and **CRACK_ORIGIN** in Xcode. Use an origin without an API path. Configure the reviewed backend's allowed hosts and TLS proxy to accept that host for HTTPS and WSS.
+- Release builds require an explicit HTTPS origin. Supply **-PcrackOrigin** on Android and **CRACK_PROD_ORIGIN** in Xcode. The deployment owner must verify the hostname. Use lowercase, with no path, slash, credentials or port.
+- Debug installs as **Crack DEV** with its own app ID and storage. Sessions are tied to the exact API origin. Sign in again after changing the host or upgrading from an unscoped session. Save your recovery code before removing any old installation.
 - Provide signing identities outside source control. The source contains no production URL, private keys, account credentials or backend data.
 - Android uses a Keystore key and encrypted local preferences. iOS stores the session in the device-only Keychain. Recovery codes are shown once. Sign-in is required after an ambiguous refresh response. On a network failure during logout, local credentials are erased and the server session may persist until expiry.
 - The composer keeps unsent text and the retry key in memory. Editing a trimmed payload creates a fresh UUID. Leaving with unsent text prompts for confirmation. A conversation that closes during composition offers a copy action. Terminating the app discards the draft. There is no background posting queue.

@@ -16,9 +16,7 @@ def run(*args):
 
 
 if state.exists():
-    raise SystemExit(
-        "Staging is already initialized. Keep its original private identity."
-    )
+    raise SystemExit("Staging is already initialized. Keep its original private identity.")
 
 with tempfile.TemporaryDirectory(prefix=".state-", dir=base) as tmp:
     work = Path(tmp)
@@ -26,6 +24,7 @@ with tempfile.TemporaryDirectory(prefix=".state-", dir=base) as tmp:
         (work / folder).mkdir(parents=True)
     (work / "stack.env").write_text(
         f"STAGE_ADMIN={secrets.token_hex(32)}\n"
+        f"STAGE_MIGRATOR={secrets.token_hex(32)}\n"
         f"STAGE_APP={secrets.token_hex(32)}\n"
         f"STAGE_REDIS={secrets.token_hex(32)}\n"
         f"STAGE_SECRET={secrets.token_urlsafe(64)}\n"

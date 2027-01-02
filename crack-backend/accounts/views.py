@@ -1,10 +1,13 @@
+from django.conf import settings
 from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from common.api import clean, contract
+from common.proxy import address
 
 from . import services
 from .models import User
@@ -21,6 +24,16 @@ class Public(APIView):
 class RegisterView(Public):
     @contract({201: Recovered}, body=Signup)
     def post(self, request):
+        try:
+            client = address(request.META.get("REMOTE_ADDR"))
+        except ValueError:
+            client = None
+        if client is None or not any(
+            client in network for network in settings.REGISTRATION_NETWORKS
+        ):
+            raise PermissionDenied(
+                "Registration is closed on this network.", code="registration_closed"
+            )
         result = services.set_credentials(**clean(Signup, request.data))
         return Response(Recovered(result).data, status=201)
 

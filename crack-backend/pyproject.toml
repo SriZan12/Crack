@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
  "Django>=5.2.12,<5.3",
- "djangorestframework>=3.16,<3.18",
+ "djangorestframework>=3.18.2,<3.19",
  "psycopg[binary]>=3.2,<4",
  "channels[daphne]>=4.2,<5",
  "channels-redis>=4.2,<5",

@@ -1,0 +1,93 @@
+name: Approve production image
+run-name: Review ${{ inputs.digest }} from ${{ github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Exact approved build index digest (sha256 plus 64 hex characters)
+        type: string
+        required: true
+      evidence:
+        description: Public-safe review ID for DEV and recovery evidence (no URLs or secrets)
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: crack-production
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/srizan12/crack-api
+  DIGEST: ${{ inputs.digest }}
+
+jobs:
+  qualify:
+    if: github.repository == 'SriZan12/Crack' && github.ref == 'refs/heads/main' && github.ref_protected && vars.CRACK_PROMOTE == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+      attestations: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require an existing protected production environment and a signed main build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE: ${{ inputs.evidence }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ && $EVIDENCE =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/environments/production" |
+            jq -e 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))'
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/backend.yml"
+          docker pull "$IMAGE@$DIGEST"
+          python3 crack-deploy/bundle.py pull "$IMAGE@$DIGEST"
+          docker logout ghcr.io
+          echo "Review $EVIDENCE for $DIGEST on $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - name: Recheck the exact digest, including TLS, live events and restore
+        shell: bash
+        run: |
+          uv sync --directory crack-backend --frozen --python 3.12
+          ./crack-deploy/accept.py "$IMAGE@$DIGEST"
+          ./crack-deploy/scanners "$RUNNER_TEMP/scanners"
+          export PATH="$RUNNER_TEMP/scanners:$PATH"
+          ./crack-deploy/scan "$IMAGE@$DIGEST" "$RUNNER_TEMP/reports"
+
+  approval:
+    needs: qualify
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Record the reviewed digest and evidence
+        env:
+          EVIDENCE: ${{ inputs.evidence }}
+        run: |
+          jq -n --arg review "$EVIDENCE" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            '{environment:"production",review:$review,commit:$commit,run:$run}' > approval.json
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          predicate-type: https://github.com/SriZan12/Crack/production-approval/v1
+          predicate-path: approval.json
+          create-storage-record: false

@@ -16,11 +16,18 @@ BASE = f"http://127.0.0.1:{PORT}"
 def run():
     with ExitStack() as stack:
         api = stack.enter_context(
-            httpx.Client(base_url=BASE + "/api/v1/", timeout=15, trust_env=False)
+            httpx.Client(
+                base_url=BASE + "/api/v1/",
+                timeout=15,
+                trust_env=False,
+                headers={"X-Crack-Environment": "dev"},
+            )
         )
         for url in ["/health/ready/", "/api/schema/", "/api/docs/"]:
             resp = api.get(BASE + url)
             assert resp.status_code == 200, (url, resp.status_code)
+            if url == "/health/ready/" and resp.headers.get("X-Crack-Environment") != "dev":
+                raise RuntimeError("Smoke accounts require a local DEV backend.")
         suffix = uuid4().hex[:8]
 
         def user(name, avatar):
@@ -56,7 +63,7 @@ def run():
             ws = stack.enter_context(
                 connect(
                     f"ws://127.0.0.1:{PORT}/ws/v1/cracks/{pk}/?after=0",
-                    additional_headers=h,
+                    additional_headers={**h, "X-Crack-Environment": "dev"},
                     proxy=None,
                     open_timeout=8,
                     close_timeout=2,

@@ -32,26 +32,18 @@ internal class SessionClient(
     origin: String, read: () -> String?, private val write: (String?) -> Boolean,
     private val http: HttpClient
 ) : AccountRepository {
-    private val base = origin.trimEnd('/')
+    private val target = ApiTarget(origin)
+    private val base = target.origin
     private val lock = Mutex()
     private val session = MutableStateFlow(read()?.let {
-        runCatching { json.decodeFromString<SessionDto>(it) }.getOrNull()
+        runCatching { json.decodeFromString<SessionDto>(it) }.getOrNull()?.takeIf { it.origin == base }
     })
     override val signedIn get() = session.value != null
 
-    init {
-        val url = Url(base)
-        require(url.protocol == URLProtocol.HTTPS ||
-            (url.protocol == URLProtocol.HTTP && url.host in setOf("127.0.0.1", "localhost", "10.0.2.2"))) {
-            "Use a secure API origin or a local development server."
-        }
-        require(url.user == null && url.password == null && url.encodedPath in listOf("", "/") &&
-            url.parameters.isEmpty() && url.fragment.isEmpty())
-    }
     fun close() = http.close()
 
     private fun save(value: SessionDto?) {
-        val safe = value?.copy(recoveryCode = null)
+        val safe = value?.copy(recoveryCode = null, origin = base)
         val stored = write(safe?.let { json.encodeToString(it) })
         session.value = if (stored) safe else null
         if (!stored) throw ApiError(0, "storage")
@@ -63,6 +55,7 @@ internal class SessionClient(
     ): String {
         val response = http.request("$base/api/v1/$path") {
             this.method = method
+            header("X-Crack-Environment", target.environment)
             if (token != null) bearerAuth(token)
             if (key != null) header("Idempotency-Key", key)
             if (data != null) { contentType(ContentType.Application.Json); setBody(data.toString()) }
@@ -145,6 +138,7 @@ internal class SessionClient(
     suspend fun connect(id: Long, cursor: Long) = http.webSocketSession(
         urlString = "ws${base.removePrefix("http")}/ws/v1/cracks/$id/?after=$cursor"
     ) {
+        header("X-Crack-Environment", target.environment)
         bearerAuth(signedIn().access)
     }
 }

@@ -4,3 +4,9 @@
 gradlew text eol=lf
 *.jar binary
 *.png binary
+crack-deploy/ci text eol=lf
+crack-deploy/accept.py text eol=lf
+crack-deploy/scan text eol=lf
+crack-deploy/scanners text eol=lf
+crack-staging/stage text eol=lf
+crack-staging/restore-check text eol=lf

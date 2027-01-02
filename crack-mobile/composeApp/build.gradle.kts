@@ -11,6 +11,20 @@ plugins {
 val privateStage = providers.gradleProperty("crackPrivateStage").orNull == "true"
 val stageState = rootProject.file("../crack-staging/.state")
 
+val releaseOrigin = providers.gradleProperty("crackOrigin").orElse("")
+val validateReleaseOrigin = tasks.register("validateReleaseOrigin") {
+    inputs.property("crackOrigin", releaseOrigin)
+    doLast {
+        val url = releaseOrigin.get()
+        require(url.length <= 261 &&
+            Regex("""https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}""").matches(url) &&
+            url.substringAfterLast('.') !in setOf("invalid", "localhost", "local", "test", "example", "internal")) {
+            "Release requires -PcrackOrigin with a bare public HTTPS origin."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(validateReleaseOrigin) }
+
 kotlin {
     androidTarget { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
     jvm("desktop") { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
@@ -102,12 +116,18 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
             val url = providers.gradleProperty("crackDebugOrigin").orElse("http://127.0.0.1:8000").get()
+            require(Regex("""http://(127\.0\.0\.1|localhost|10\.0\.2\.2):[1-9][0-9]{0,4}""").matches(url)
+                && url.substringAfterLast(':').toInt() <= 65535) {
+                "Debug must use a local HTTP origin. Use adb reverse for a remote development laptop."
+            }
             buildConfigField("String", "ORIGIN", "\"$url\"")
         }
         getByName("release") {
-            val url = providers.gradleProperty("crackOrigin").orElse("https://api.crack.invalid").get()
-            require(url.startsWith("https://")) { "Release builds require an HTTPS origin" }
+            val url = releaseOrigin.get()
+            require(url.none { it == '"' || it == '\\' || it.isISOControl() })
             buildConfigField("String", "ORIGIN", "\"$url\"")
         }
         if (privateStage) {

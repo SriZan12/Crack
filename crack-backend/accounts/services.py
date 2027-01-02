@@ -53,7 +53,11 @@ def issue(user: User, device: DeviceSession | None = None) -> dict:
 def save_profile(user: User) -> None:
     try:
         with transaction.atomic():
-            user.save()
+            if user._state.adding:
+                user.save(force_insert=True)
+            else:
+                # Keep writes within the runtime role's allowed profile columns.
+                user.save(update_fields=["username", "avatar", "password", "recovery_hash"])
     except IntegrityError as e:
         if getattr(e.__cause__, "sqlstate", "") != "23505":
             raise

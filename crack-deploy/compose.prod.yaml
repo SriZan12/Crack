@@ -1,0 +1,143 @@
+# Standalone release definition. Do not layer it over local Compose or QA.
+name: crack-prod
+
+x-runtime: &runtime
+  image: ${PROD_IMAGE:?supply an approved release digest}
+  pull_policy: never
+  networks: [private]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - ${PROD_RUNTIME:?set a dedicated absolute runtime directory}/ca.pem:/run/crack/ca.pem:ro
+
+x-settings: &settings
+  CRACK_ENV: prod
+  DJANGO_DEBUG: "0"
+  DJANGO_ALLOWED_HOSTS: ${PROD_API_HOST:?supply the approved HTTPS hostname}
+  TRUST_TLS_PROXY: "1"
+  TRUSTED_PROXY_CIDRS: "127.0.0.1/32,172.30.86.2/32"
+  CHANNEL_PREFIX: crack_prod
+  REGISTRATION_CIDRS: "${PROD_REGISTRATION_CIDRS:-}"
+
+services:
+  prod-db:
+    image: &postgres ${PROD_POSTGRES_IMAGE:?prepare the attested service images}
+    networks: [private]
+    restart: unless-stopped
+    env_file: ["${PROD_RUNTIME}/db.env"]
+    environment:
+      POSTGRES_DB: crack_prod
+      POSTGRES_USER: crack_owner
+    volumes:
+      - prod_pgdata:/var/lib/postgresql/data
+      - ./data-entrypoint.sh:/run/start.sh:ro
+      - ./pg_hba.conf:/run/pg_hba.conf:ro
+      - ${PROD_RUNTIME}/db:/run/identity:ro
+    tmpfs: [/run/tls]
+    entrypoint: [sh, /run/start.sh]
+    command: [postgres, -c, ssl=on, -c, ssl_cert_file=/run/tls/server.pem, -c, ssl_key_file=/run/tls/server.key, -c, hba_file=/run/tls/pg_hba.conf]
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$$POSTGRES_PASSWORD" PGSSLMODE=require psql -X -h 127.0.0.1 -U crack_owner -d crack_prod -c "SELECT 1"']
+      interval: 4s
+      timeout: 4s
+      retries: 20
+
+  roles:
+    image: *postgres
+    networks: [private]
+    depends_on:
+      prod-db: {condition: service_healthy}
+    env_file: ["${PROD_RUNTIME}/roles.env"]
+    environment:
+      PGHOST: prod-db
+      PGUSER: crack_owner
+      PGDATABASE: crack_prod
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/crack/ca.pem
+    volumes:
+      - ../crack-backend/scripts/db-init.sh:/run/roles.sh:ro
+      - ${PROD_RUNTIME}/ca.pem:/run/crack/ca.pem:ro
+    entrypoint: [sh, /run/roles.sh]
+
+  prod-redis:
+    image: ${PROD_REDIS_IMAGE:?prepare the attested service images}
+    networks: [private]
+    restart: unless-stopped
+    env_file: ["${PROD_RUNTIME}/redis.env"]
+    volumes:
+      - ./data-entrypoint.sh:/run/start.sh:ro
+      - ${PROD_RUNTIME}/redis:/run/identity:ro
+      - ${PROD_RUNTIME}/ca.pem:/run/crack/ca.pem:ro
+    tmpfs: [/run/tls]
+    entrypoint: [sh, /run/start.sh]
+    command: ["redis-server", "/run/tls/redis.conf", "--port", "0", "--tls-port", "6379",
+              "--tls-cert-file", "/run/tls/server.pem", "--tls-key-file", "/run/tls/server.key",
+              "--tls-ca-cert-file", "/run/crack/ca.pem", "--tls-auth-clients", "no",
+              "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --tls --cacert /run/crack/ca.pem -h prod-redis ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  migrate:
+    <<: *runtime
+    env_file: ["${PROD_RUNTIME}/migrate.env"]
+    environment:
+      <<: *settings
+      CRACK_PROCESS: migrate
+    depends_on:
+      roles: {condition: service_completed_successfully}
+    command: ["sh", "-ec", "python manage.py check --deploy && python manage.py migrate --noinput && python manage.py grant_runtime"]
+
+  api:
+    <<: *runtime
+    env_file: ["${PROD_RUNTIME}/api.env"]
+    environment:
+      <<: *settings
+      CRACK_PROCESS: api
+    networks:
+      private: {}
+      proxy:
+        ipv4_address: 172.30.86.3
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      prod-redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/health/ready/', headers={'Host':os.environ['DJANGO_ALLOWED_HOSTS'],'X-Forwarded-Proto':'https','X-Forwarded-For':'127.0.0.1'}),timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      start_period: 15s
+      retries: 8
+
+  edge:
+    image: ${PROD_NGINX_IMAGE:?prepare the attested service images}
+    entrypoint: [nginx, -g, "daemon off;"]
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    networks:
+      proxy:
+        ipv4_address: 172.30.86.2
+      ingress: {}
+    ports: ["127.0.0.1:19443:8443"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${PROD_RUNTIME}/edge:/etc/nginx/private:ro
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  ingress: {}
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.86.0/28
+  private: {internal: true}
+volumes:
+  prod_pgdata:

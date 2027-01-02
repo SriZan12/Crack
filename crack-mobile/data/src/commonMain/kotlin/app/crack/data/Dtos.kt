@@ -10,7 +10,8 @@ internal data class MemberDto(val id: Long, val username: String, val avatar: St
 @Serializable
 internal data class SessionDto(
     val user: MemberDto, val access: String, val refresh: String,
-    @SerialName("recovery_code") val recoveryCode: String? = null
+    @SerialName("recovery_code") val recoveryCode: String? = null,
+    val origin: String? = null
 ) {
     override fun toString() = "SessionDto(redacted)"
 }

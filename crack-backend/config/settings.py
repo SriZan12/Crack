@@ -1,15 +1,34 @@
 import os
 from pathlib import Path
 
-import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
+from .environment import CHANNELS, environment, validate_boundary
+from .security import allowed_hosts, database_config, flag, networks, validate_services
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-DEBUG = os.getenv("DJANGO_DEBUG") == "1"
+DEBUG = flag("DJANGO_DEBUG")
+CRACK_ENV = environment(DEBUG)
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "local-build-key" if DEBUG else "")
-if not DEBUG and (len(SECRET_KEY) < 50 or SECRET_KEY.startswith("local-")):
+if not DEBUG and (
+    len(SECRET_KEY) < 50
+    or len(set(SECRET_KEY)) < 5
+    or SECRET_KEY.startswith(("local-", "django-insecure-"))
+):
     raise ImproperlyConfigured("Set a strong DJANGO_SECRET_KEY of at least 50 characters.")
-ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+ALLOWED_HOSTS = allowed_hosts(DEBUG)
+REGISTRATION_NETWORKS = networks("REGISTRATION_CIDRS", default="0.0.0.0/0,::/0" if DEBUG else "")
+TRUSTED_PROXIES = networks("TRUSTED_PROXY_CIDRS")
+if flag("TRUST_TLS_PROXY") != bool(TRUSTED_PROXIES) or any(
+    net.prefixlen == 0 for net in TRUSTED_PROXIES
+):
+    raise ImproperlyConfigured("TRUST_TLS_PROXY=1 requires a restricted TRUSTED_PROXY_CIDRS.")
+if TRUSTED_PROXIES and DEBUG:
+    raise ImproperlyConfigured("Disable debug before enabling proxy trust.")
+if not DEBUG:
+    for name in ("DATABASE_URL", "REDIS_URL", "CHANNEL_PREFIX"):
+        if not os.getenv(name, "").strip():
+            raise ImproperlyConfigured(f"{name} is required outside debug mode.")
 ROOT_URLCONF = "config.urls"
 ASGI_APPLICATION = "config.asgi.application"
 USE_TZ = True
@@ -31,6 +50,7 @@ INSTALLED_APPS = [
     "safety",
 ]
 MIDDLEWARE = [
+    "common.proxy.ProxyBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "common.logging.RequestLog",
@@ -61,12 +81,12 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.getenv("HSTS_SUBDOMAINS") == "1"
-    SECURE_HSTS_PRELOAD = os.getenv("HSTS_PRELOAD") == "1"
-    if os.getenv("TRUST_TLS_PROXY") == "1":
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = flag("HSTS_SUBDOMAINS")
+    SECURE_HSTS_PRELOAD = flag("HSTS_PRELOAD")
+    if TRUSTED_PROXIES:
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 DATABASES = {
-    "default": dj_database_url.parse(os.environ["DATABASE_URL"])
+    "default": database_config(os.environ["DATABASE_URL"])
     if os.getenv("DATABASE_URL")
     else {
         "ENGINE": "django.db.backends.postgresql",
@@ -78,12 +98,18 @@ DATABASES = {
     }
 }
 REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:56379/0")
+validate_boundary(
+    CRACK_ENV, ALLOWED_HOSTS, SECRET_KEY, DATABASES["default"], REDIS_URL, TRUSTED_PROXIES
+)
+if not DEBUG:
+    validate_services(ALLOWED_HOSTS, DATABASES["default"], REDIS_URL, REGISTRATION_NETWORKS)
+    DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 3
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
             "hosts": [{"address": REDIS_URL, "socket_connect_timeout": 1, "socket_timeout": 10}],
-            "prefix": os.getenv("CHANNEL_PREFIX", "crack"),
+            "prefix": CHANNELS[CRACK_ENV],
             "expiry": 30,
         },
     }
@@ -119,6 +145,7 @@ REST_FRAMEWORK = {
         "refresh": "60/min",
     },
     "EXCEPTION_HANDLER": "common.api.error_response",
+    # ProxyBoundary has already validated and normalized REMOTE_ADDR.
     "NUM_PROXIES": 0,
 }
 SPECTACULAR_SETTINGS = {
@@ -141,3 +168,16 @@ LOGGING = {
     "handlers": {"stdout": {"class": "logging.StreamHandler", "stream": "ext://sys.stdout"}},
     "loggers": {"crack": {"handlers": ["stdout"], "level": "INFO", "propagate": False}},
 }
+
+if not DEBUG:
+    LOGGING["formatters"] = {"safe": {"()": "common.logging.SafeErrorFormatter"}}
+    LOGGING["handlers"]["errors"] = {
+        "class": "logging.StreamHandler",
+        "formatter": "safe",
+    }
+    for logger in ("django", "django.server", "daphne"):
+        LOGGING["loggers"][logger] = {
+            "handlers": ["errors"],
+            "level": "WARNING",
+            "propagate": False,
+        }

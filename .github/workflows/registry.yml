@@ -1,0 +1,33 @@
+name: Registry access
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/backend.yml
+      - .github/workflows/check-image.yml
+      - .github/workflows/promote.yml
+      - .github/workflows/registry.yml
+      - crack-deploy/bundle.py
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  login:
+    name: GHCR read-only login
+    if: github.repository == 'SriZan12/Crack' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      packages: read
+    steps:
+      # No checkout or repository code runs with this token.
+      - name: Validate the runner's registry credentials without publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry-login"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

@@ -2,11 +2,15 @@ from copy import deepcopy
 from uuid import uuid4
 
 import pytest
+from django.conf import settings as django_settings
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.services import issue
+
+if django_settings.CRACK_ENV != "dev":
+    raise pytest.UsageError("Run the backend suite only in DEV.")
 
 
 @pytest.fixture(autouse=True)
