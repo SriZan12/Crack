@@ -11,4 +11,9 @@ RUN --mount=type=secret,id=build_ca,target=/run/secrets/build_ca \
         apk add --no-cache su-exec; \
         ln -sf /sbin/su-exec /usr/local/bin/gosu; \
         test "$(gosu postgres id -un)" = postgres; \
+    elif [ "$SERVICE" = nginx ]; then \
+        # Health probes run on the host. The edge only serves HTTP and WebSockets.
+        apk --no-network del curl; \
+        test ! -x /usr/bin/curl; \
+        nginx -t; \
     fi
