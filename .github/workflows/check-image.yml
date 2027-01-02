@@ -1,0 +1,74 @@
+name: Test backend image
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+
+# The caller grants read-only access for pull requests. No inherited secrets.
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      CI_IMAGE_TAG: crack-tested:${{ github.sha }}
+      ARCH: ${{ matrix.arch }}
+      IMAGE: ghcr.io/srizan12/crack-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - name: Test Django, exercise private QA and restore a backup
+        run: ./crack-deploy/ci
+      - name: Scan the tested image and the production data and proxy images
+        shell: bash
+        run: |
+          ./crack-deploy/scanners "$RUNNER_TEMP/scanners"
+          export PATH="$RUNNER_TEMP/scanners:$PATH"
+          ./crack-deploy/scan "$CI_IMAGE_TAG" "$RUNNER_TEMP/reports"
+      - name: Retain SBOMs and findings for one day
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/reports/*.spdx.json
+            ${{ runner.temp }}/reports/*.findings.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: warn
+      - name: Push the tested native image by unique build tag
+        if: inputs.publish && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'SriZan12/Crack' && vars.CRACK_PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $(docker image inspect --format '{{.Architecture}}' "$CI_IMAGE_TAG") == "$ARCH" ]]
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag="$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          python3 crack-deploy/bundle.py push "$CI_IMAGE_TAG"
+          docker tag "$CI_IMAGE_TAG" "$tag"
+          docker push --platform "linux/$ARCH" "$tag" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '/digest: sha256:/ {print $3}' "$RUNNER_TEMP/push.log")
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "$digest" > "$RUNNER_TEMP/$ARCH"
+      - name: Pass only the immutable child digest to the index builder
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: child-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error

@@ -23,7 +23,7 @@ x-settings: &settings
 
 services:
   prod-db:
-    image: &postgres postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    image: &postgres ${PROD_POSTGRES_IMAGE:?prepare the attested service images}
     networks: [private]
     restart: unless-stopped
     env_file: ["${PROD_RUNTIME}/db.env"]
@@ -62,7 +62,7 @@ services:
     entrypoint: [sh, /run/roles.sh]
 
   prod-redis:
-    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: ${PROD_REDIS_IMAGE:?prepare the attested service images}
     networks: [private]
     restart: unless-stopped
     env_file: ["${PROD_RUNTIME}/redis.env"]
@@ -114,7 +114,7 @@ services:
       retries: 8
 
   edge:
-    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    image: ${PROD_NGINX_IMAGE:?prepare the attested service images}
     entrypoint: [nginx, -g, "daemon off;"]
     restart: unless-stopped
     depends_on:

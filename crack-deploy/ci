@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Run only on a disposable worker with Docker. Never connect to a developer's stack.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root/crack-backend"
+unset DATABASE_URL TRUSTED_PROXY_CIDRS TRUST_TLS_PROXY COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+export CRACK_ENV=dev DJANGO_DEBUG=1 CHANNEL_PREFIX=crack_dev DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost
+export DJANGO_SECRET_KEY="ci-$(openssl rand -hex 32)" POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+export POSTGRES_PORT=55586 PG_HOST_PORT=55586 REDIS_HOST_PORT=56386 API_PORT=18086
+export POSTGRES_HOST=127.0.0.1 REDIS_URL=redis://127.0.0.1:56386/0
+id=$(openssl rand -hex 6)
+project="crack-ci-$id"
+image="crack-ci:$id"
+tmp=$(mktemp -d)
+compose() { docker compose --project-name "$project" --env-file /dev/null -f compose.yaml -f "$tmp/override.yaml" "$@"; }
+printf 'services: {api: {image: "%s"}}\n' "$image" > "$tmp/override.yaml"
+cleanup() {
+    compose down --timeout 5 --volumes
+    if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
+    rm -f "$tmp/labels" "$tmp/override.yaml" "$tmp/openapi.yaml" "$tmp/requirements.txt"
+    rmdir "$tmp"
+}
+trap cleanup EXIT
+uv lock --check
+uv sync --frozen --python 3.12
+export PATH="$PWD/.venv/bin:$PATH"
+uv export --frozen --no-dev --no-emit-project -o "$tmp/requirements.txt" > /dev/null
+# uv's generated header includes the output path.
+diff -u <(tail -n +3 requirements.txt) <(tail -n +3 "$tmp/requirements.txt")
+ruff check . ../crack-deploy ../crack-staging
+ruff format --check . ../crack-deploy ../crack-staging
+python -m unittest discover -s ../crack-deploy
+uvx --from pip-audit==2.10.1 pip-audit --no-deps --disable-pip --progress-spinner off -r requirements.txt
+uvx --from pip-audit==2.10.1 pip-audit --no-deps --disable-pip --progress-spinner off -r requirements-build.txt
+compose up -d --wait --wait-timeout 120 db redis
+python manage.py collectstatic --noinput --verbosity 0
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py spectacular --validate --fail-on-warn --file "$tmp/openapi.yaml"
+diff -u docs/openapi.yaml "$tmp/openapi.yaml"
+pytest -q
+# Test upgrade from the first schema and a second, idempotent migration on API start.
+python manage.py migrate accounts 0001 --noinput
+python manage.py migrate --noinput
+python manage.py migrate --check
+args=()
+if [[ -n ${BUILD_CA:-} ]]; then args+=(--secret "id=build_ca,src=$BUILD_CA"); fi
+python ../crack-deploy/bundle.py build > "$tmp/labels"
+mapfile -t labels < "$tmp/labels"
+docker build --provenance=false "${labels[@]}" "${args[@]}" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+    --label org.opencontainers.image.source=https://github.com/SriZan12/Crack -t "$image" .
+compose up -d --no-build --wait --wait-timeout 150 api
+python scripts/smoke.py
+"$root/crack-deploy/accept.py" "$image"
+# A later job step scans this exact image before any registry login.
+if [[ -n ${CI_IMAGE_TAG:-} ]]; then
+    [[ $CI_IMAGE_TAG =~ ^crack-tested:[a-f0-9]{40}$ ]] || exit 2
+    docker tag "$image" "$CI_IMAGE_TAG"
+fi

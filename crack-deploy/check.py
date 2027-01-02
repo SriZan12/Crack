@@ -25,7 +25,7 @@ def private(path, directory=False):
     )
 
 
-def check():
+def check(check_images=True):
     image = os.environ.get("PROD_IMAGE", "")
     require(
         re.fullmatch(r"[a-z0-9./:_-]+@sha256:[0-9a-f]{64}", image),
@@ -74,6 +74,21 @@ def check():
             check=True,
             stdout=subprocess.DEVNULL,
         )
+    if not check_images:
+        return
+    service_file = directory / "images.env"
+    private(service_file)
+    records = dict(line.split("=", 1) for line in service_file.read_text().splitlines())
+    require(
+        set(records) == {"PROD_POSTGRES_IMAGE", "PROD_REDIS_IMAGE", "PROD_NGINX_IMAGE"},
+        "Run release.py prepare for this host.",
+    )
+    for key, value in records.items():
+        require(
+            re.fullmatch(r"ghcr\.io/srizan12/crack-api@sha256:[0-9a-f]{64}", value),
+            "Unexpected service digest. Re-run release.py prepare.",
+        )
+        os.environ[key] = value
     subprocess.run(
         [
             "docker",

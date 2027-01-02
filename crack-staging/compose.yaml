@@ -1,6 +1,6 @@
 name: crack-private
 x-runtime: &runtime
-  image: crack-private-api:stage8
+  image: ${CRACK_QA_IMAGE:-crack-private-api:stage8}
   build: ../crack-backend
   networks: [data]
   read_only: true
@@ -13,7 +13,7 @@ x-settings: &settings
   DJANGO_SECRET_KEY: ${STAGE_SECRET:?initialize staging}
   DJANGO_ALLOWED_HOSTS: "127.0.0.1"
   TRUST_TLS_PROXY: "1"
-  TRUSTED_PROXY_CIDRS: "127.0.0.1/32,172.30.84.2/32"
+  TRUSTED_PROXY_CIDRS: "127.0.0.1/32,172.30.${CRACK_QA_NET:-84}.2/32"
   # Open enrollment only in the loopback-bound QA stack.
   REGISTRATION_CIDRS: "0.0.0.0/0,::/0"
   REDIS_URL: "redis://:${STAGE_REDIS:?initialize staging}@redis:6379/0"
@@ -89,7 +89,7 @@ services:
     networks:
       data: {}
       proxy:
-        ipv4_address: 172.30.84.3
+        ipv4_address: 172.30.${CRACK_QA_NET:-84}.3
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/health/ready/', headers={'X-Forwarded-Proto':'https','X-Forwarded-For':'127.0.0.1'}),timeout=4)"]
@@ -105,9 +105,9 @@ services:
       api: {condition: service_healthy}
     networks:
       proxy:
-        ipv4_address: 172.30.84.2
+        ipv4_address: 172.30.${CRACK_QA_NET:-84}.2
       edge: {}
-    ports: ["127.0.0.1:18443:8443"]
+    ports: ["127.0.0.1:${CRACK_QA_PORT:-18443}:8443"]
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ./.state/tls:/etc/nginx/private:ro
@@ -120,7 +120,7 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: 172.30.84.0/28
+        - subnet: 172.30.${CRACK_QA_NET:-84}.0/28
   data: {internal: true}
 volumes:
   pgdata:

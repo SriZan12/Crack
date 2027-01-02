@@ -1,6 +1,7 @@
 """Exercise only this checkout's local TLS endpoint. Leaves an ended synthetic thread."""
 
 import json
+import os
 import secrets
 import ssl
 from contextlib import ExitStack
@@ -10,7 +11,7 @@ from uuid import uuid4
 import httpx
 from websockets.sync.client import connect
 
-HOST = "127.0.0.1:18443"
+HOST = f"127.0.0.1:{int(os.environ.get('CRACK_QA_PORT', '18443'))}"
 CA = Path(__file__).resolve().parent / ".state/res/raw/crack_stage_ca.pem"
 
 

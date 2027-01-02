@@ -6,7 +6,18 @@ if [[ ${1:-} == init ]]; then exec python3 init.py; fi
 test -s .state/stack.env || { echo "Run ./stage init once in this folder." >&2; exit 1; }
 # Read secrets from this deployment only. Never inherit application secrets from development.
 unset STAGE_ADMIN STAGE_MIGRATOR STAGE_APP STAGE_REDIS STAGE_SECRET
-stack() { docker compose --project-name crack-private --env-file .state/stack.env -f compose.yaml "$@"; }
+# Only an isolated copy of this stack may take rehearsal settings.
+project=crack-private
+override=()
+if [[ -n ${CRACK_QA_PROJECT:-} || -f .state/rehearsal ]]; then
+    [[ ${CRACK_QA_PROJECT:-} =~ ^crack-ci-[a-f0-9]{12}$ && -f .state/rehearsal ]] || exit 2
+    [[ ${CRACK_QA_NET:-} == 87 && ${CRACK_QA_PORT:-} == 18543 && -n ${CRACK_QA_IMAGE:-} ]] || exit 2
+    project=$CRACK_QA_PROJECT
+    override=(-f .state/rehearsal)
+else
+    unset CRACK_QA_IMAGE CRACK_QA_NET CRACK_QA_PORT
+fi
+stack() { docker compose --project-name "$project" --env-file .state/stack.env -f compose.yaml "${override[@]}" "$@"; }
 case "${1:-}" in
     up)
         # Preserve the existing Phase 07 identity when adding the migration login.

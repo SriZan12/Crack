@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Read the exact production dependency image references, without rendering secrets.
+set -euo pipefail
+app=${1:?Image required}
+out=${2:?Reports directory required}
+mkdir -p "$out"
+root=$(cd "$(dirname "$0")" && pwd)
+export GRYPE_CHECK_FOR_APP_UPDATE=false SYFT_CHECK_FOR_APP_UPDATE=false
+grype db update
+export GRYPE_DB_AUTO_UPDATE=false GRYPE_DB_VALIDATE_AGE=true
+grype db status
+failed=0
+scan_image() {
+    local name=$1 image=$2
+    echo "Scanning $name"
+    if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image"; fi
+    syft "docker:$image" -q -o "syft-json=$out/$name.sbom.json" -o "spdx-json=$out/$name.spdx.json"
+    grype "sbom:$out/$name.sbom.json" -q -o json > "$out/$name.findings.json"
+    jq -er '.matches | length' "$out/$name.findings.json"
+    # A critical issue always blocks. High severity blocks when a fix exists.
+    if jq -e '[.matches[].vulnerability | select(.severity == "Critical" or
+            (.severity == "High" and .fix.state == "fixed"))] | length > 0' \
+            "$out/$name.findings.json" >/dev/null; then
+        jq -r '.matches[] | select(.vulnerability.severity == "Critical" or
+                (.vulnerability.severity == "High" and .vulnerability.fix.state == "fixed")) |
+                [.artifact.name,.artifact.version,.vulnerability.id,.vulnerability.severity,
+                 (.vulnerability.fix.versions|join(","))] | @tsv' "$out/$name.findings.json" | sort -u
+        failed=1
+    fi
+}
+bundle=$(python3 "$root/bundle.py" local "$app")
+scan_image api "$app"
+for service in postgres redis nginx; do
+    image=$(jq -er --arg name "$service" '.[$name]' <<< "$bundle")
+    scan_image "$service" "$image"
+done
+exit "$failed"

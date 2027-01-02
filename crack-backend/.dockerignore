@@ -1,6 +1,7 @@
 # Only runtime source, migrations and the hashed dependency list belong in this image.
 **
 !requirements.txt
+!requirements-build.txt
 !manage.py
 !accounts/
 !common/
