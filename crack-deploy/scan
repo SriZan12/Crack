@@ -10,6 +10,16 @@ grype db update
 export GRYPE_DB_AUTO_UPDATE=false GRYPE_DB_VALIDATE_AGE=true
 grype db status
 failed=0
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+### Image scan
+
+Counts are package matches. Review all high findings before rollout, including those without a listed fix.
+
+| Image | Total | Critical | High | High with fix |
+| --- | ---: | ---: | ---: | ---: |
+EOF
+fi
 scan_image() {
     local name=$1 image=$2
     echo "Scanning $name"
@@ -17,6 +27,14 @@ scan_image() {
     syft "docker:$image" -q -o "syft-json=$out/$name.sbom.json" -o "spdx-json=$out/$name.spdx.json"
     grype "sbom:$out/$name.sbom.json" -q -o json > "$out/$name.findings.json"
     jq -er '.matches | length' "$out/$name.findings.json"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+        jq -er --arg name "$name" '
+            [.matches[].vulnerability] as $all |
+            [$all[] | select(.severity == "High")] as $high |
+            [$name, ($all | length), ([$all[] | select(.severity == "Critical")] | length),
+             ($high | length), ([$high[] | select(.fix.state == "fixed")] | length)] |
+            "| " + join(" | ") + " |"' "$out/$name.findings.json" >> "$GITHUB_STEP_SUMMARY"
+    fi
     # A critical issue always blocks. High severity blocks when a fix exists.
     if jq -e '[.matches[].vulnerability | select(.severity == "Critical" or
             (.severity == "High" and .fix.state == "fixed"))] | length > 0' \

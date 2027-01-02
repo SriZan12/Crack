@@ -14,6 +14,8 @@ The repository supplies workflows and host commands. Uploading this change enabl
 
 [Backend workflow](../.github/workflows/backend.yml) · [Native checks](../.github/workflows/check-image.yml) · [Promotion workflow](../.github/workflows/promote.yml)
 
+The separate [Registry access check](../.github/workflows/registry.yml) runs on same-repository pull requests that change registry integration and can also be started manually. It checks GHCR login with a read-only job token and no checkout. A successful login leaves package visibility, push permission and signed publication to be verified on protected main. Only require **Backend gate** for every pull request because the registry check has path filters.
+
 ## Run checks locally
 
 Use a disposable Linux Docker host with Compose v2, Buildx, JDK 17 with keytool, OpenSSL 3, Python 3.12, uv 0.13.9, Bash, jq and curl. Start at the repository root. Reserve ports 18086, 55586, 56386 and 18543 on loopback and the 172.30.87.0/28 Docker subnet. Allow several GiB for the scanner database and images. The checks create and remove only their randomly named temporary projects. They never start or stop the existing private QA project.
