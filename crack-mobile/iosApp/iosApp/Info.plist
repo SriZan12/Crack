@@ -12,6 +12,7 @@
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UILaunchScreen</key><dict/>
     <key>CrackOrigin</key><string>$(CRACK_ORIGIN)</string>
+    <key>CrackEnvironment</key><string>$(CRACK_ENVIRONMENT)</string>
     <key>UISupportedInterfaceOrientations</key><array>
         <string>UIInterfaceOrientationPortrait</string>
         <string>UIInterfaceOrientationLandscapeLeft</string>

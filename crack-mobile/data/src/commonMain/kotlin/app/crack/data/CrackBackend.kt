@@ -11,11 +11,11 @@ private fun appClient() = HttpClient {
     install(HttpTimeout) { requestTimeoutMillis = 18_000; connectTimeoutMillis = 10_000 }
 }
 
-class CrackBackend(origin: String, read: () -> String?, write: (String?) -> Boolean, http: HttpClient) {
-    constructor(origin: String, read: () -> String?, write: (String?) -> Boolean) :
-        this(origin, read, write, appClient())
+class CrackBackend(origin: String, read: () -> String?, write: (String?) -> Boolean, http: HttpClient, environment: String? = null) {
+    constructor(origin: String, read: () -> String?, write: (String?) -> Boolean, environment: String? = null) :
+        this(origin, read, write, appClient(), environment)
 
-    private val client = SessionClient(origin, read, write, http)
+    private val client = SessionClient(origin, read, write, http, environment)
     val account: AccountRepository = client
     val feed: FeedRepository = RemoteFeedRepository(client)
     val conversations: ConversationRepository = RemoteConversationRepository(client)

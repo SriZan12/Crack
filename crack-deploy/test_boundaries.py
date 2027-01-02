@@ -101,8 +101,42 @@ class IOSBuildTests(unittest.TestCase):
                         "CONFIGURATION": configuration,
                         "PRODUCT_BUNDLE_IDENTIFIER": "app.crack.mobile" + suffix,
                         "CRACK_ORIGIN": origin,
+                        "CRACK_ENVIRONMENT": "dev" if configuration == "Debug" else "prod",
                         "PATH": os.defpath,
                     },
                     stderr=subprocess.DEVNULL,
                 )
                 self.assertEqual(result.returncode == 0, valid)
+
+
+    def test_cloud_origins_are_environment_bound(self):
+        cases = [
+            ("CloudDev", ".clouddev", "cloud-dev", "https://dev.crack-demo.org", True),
+            ("Rehearsal", ".rehearsal", "rehearsal", "https://rehearsal.crack-demo.org", True),
+            ("CloudDev", ".clouddev", "prod", "https://dev.crack-demo.org", False),
+            ("Rehearsal", ".clouddev", "rehearsal", "https://rehearsal.crack-demo.org", False),
+            ("CloudDev", ".clouddev", "cloud-dev", "http://localhost:8000", False),
+        ]
+        for configuration, suffix, environment, origin, valid in cases:
+            with self.subTest(configuration=configuration, suffix=suffix, environment=environment, origin=origin):
+                env = {"CONFIGURATION": configuration, "PRODUCT_BUNDLE_IDENTIFIER": "app.crack.mobile" + suffix, "CRACK_ENVIRONMENT": environment, "CRACK_ORIGIN": origin, "PATH": os.defpath}
+                result = subprocess.run(["/bin/sh", IOS / "validate-origin.sh"], env=env, stderr=subprocess.DEVNULL)
+                self.assertEqual(result.returncode == 0, valid)
+                if valid:
+                    env["CRACK_PROD_ORIGIN"] = origin
+                    self.assertNotEqual(subprocess.run(["/bin/sh", IOS / "validate-origin.sh"], env=env, stderr=subprocess.DEVNULL).returncode, 0)
+
+    def test_xcode_cloud_framework_mapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "iosApp"
+            src.mkdir()
+            (src / "validate-origin.sh").write_text((IOS / "validate-origin.sh").read_text())
+            gradle = root / "gradlew"
+            gradle.write_text('#!/bin/sh\nprintf "%s\\n" "${KOTLIN_FRAMEWORK_BUILD_TYPE-unset}" "$@"\n')
+            gradle.chmod(0o755)
+            for config, suffix, environment in [("CloudDev", ".clouddev", "cloud-dev"), ("Rehearsal", ".rehearsal", "rehearsal")]:
+                env = {"SRCROOT": str(src), "CONFIGURATION": config, "PRODUCT_BUNDLE_IDENTIFIER": "app.crack.mobile" + suffix, "CRACK_ENVIRONMENT": environment, "CRACK_ORIGIN": "https://dev.crack-demo.org", "PATH": os.defpath, "KOTLIN_FRAMEWORK_BUILD_TYPE": "debug"}
+                result = subprocess.run(["/bin/sh", IOS / "build-kotlin.sh"], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ["release", ":composeApp:embedAndSignAppleFrameworkForXcode", "-PKOTLIN_FRAMEWORK_BUILD_TYPE=release"])
